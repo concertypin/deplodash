@@ -3,6 +3,7 @@ import {
     jwkThumbprint,
     modulusBits,
     parseAdditionalJwks,
+    RSA_PRIVATE_MEMBERS,
     toPublishedJwk,
 } from "@/oidc/jwk";
 import { base64UrlEncode } from "@/crypto";
@@ -86,10 +87,14 @@ describe("parseAdditionalJwks", () => {
         expect(keys).toEqual([publicJwk]);
     });
 
-    it.each(["d", "p", "q", "dp", "dq", "qi"] as const)(
+    it.each(RSA_PRIVATE_MEMBERS)(
         "rejects a key carrying the private member %s",
         async (member) => {
-            const leaked = { ...publicJwk, [member]: privateJwk[member] };
+            // A two-prime test key has no `oth`; any value must still fail.
+            const leaked = {
+                ...publicJwk,
+                [member]: privateJwk[member] ?? "present",
+            };
             await expect(
                 parseAdditionalJwks(JSON.stringify({ keys: [leaked] }))
             ).rejects.toThrow(/no private members/);

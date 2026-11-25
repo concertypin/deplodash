@@ -15,7 +15,20 @@ export const RS256_ALGORITHM = {
     hash: "SHA-256",
 } as const;
 
-const base64Url = z.string().regex(/^[A-Za-z0-9_-]+$/);
+/**
+ * Members that only an RSA *private* JWK carries (RFC 7518 §6.3.2): the
+ * private exponent `d`, the primes `p` and `q`, the CRT exponents `dp` and
+ * `dq`, the CRT coefficient `qi`, and `oth` for keys with more than two primes.
+ */
+export const RSA_PRIVATE_MEMBERS = [
+    "d",
+    "p",
+    "q",
+    "dp",
+    "dq",
+    "qi",
+    "oth",
+] as const;
 
 /**
  * RSA public key. Any private member makes the key invalid so private key
@@ -23,15 +36,11 @@ const base64Url = z.string().regex(/^[A-Za-z0-9_-]+$/);
  */
 export const publicJwkSchema = z.object({
     kty: z.literal("RSA"),
-    n: base64Url,
-    e: base64Url,
-    d: z.never().optional(),
-    p: z.never().optional(),
-    q: z.never().optional(),
-    dp: z.never().optional(),
-    dq: z.never().optional(),
-    qi: z.never().optional(),
-    oth: z.never().optional(),
+    n: z.base64url().min(1),
+    e: z.base64url().min(1),
+    ...Object.fromEntries(
+        RSA_PRIVATE_MEMBERS.map((member) => [member, z.never().optional()])
+    ),
 });
 export type PublicJwk = { kty: "RSA"; n: string; e: string };
 

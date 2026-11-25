@@ -52,11 +52,14 @@ Set in `.dev.vars` for local dev, or via `wrangler secret put` / Cloudflare dash
 
 The OIDC feature (`/.well-known/openid-configuration`, `/.well-known/jwks.json`) is off unless both `OIDC_ISSUER` and `OIDC_SIGNING_KEY` are set.
 
-| Variable               | Description                                                                                                                                                              |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `OIDC_ISSUER`          | Public origin used as `iss` (`https://deplodash.euroka.moe`; https, no port/path/trailing slash). **Never change it once users rely on it**: every WIF provider pins it. |
-| `OIDC_SIGNING_KEY`     | Secret. RSA private key (PKCS#8 PEM, 2048+ bits) for RS256. Generate with `node scripts/generate-oidc-signing-key.ts`.                                                   |
-| `OIDC_ADDITIONAL_JWKS` | Optional RSA public keys (`{"keys":[…]}`) published next to the active key during rotation.                                                                              |
+| Variable               | Description                                                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `OIDC_ISSUER`          | Public origin used as `iss` (`https://deplodash.euroka.moe`; https, no port/path/trailing slash). See the warning below. |
+| `OIDC_SIGNING_KEY`     | Secret. RSA private key (PKCS#8 PEM, 2048+ bits) for RS256. Generate with `node scripts/generate-oidc-signing-key.ts`.   |
+| `OIDC_ADDITIONAL_JWKS` | Optional RSA public keys (`{"keys":[…]}`) published next to the active key during rotation.                              |
+
+> [!WARNING]
+> Never change `OIDC_ISSUER` once users rely on it: every Workload Identity provider pins it byte for byte, so a new value breaks all of them.
 
 After the first deploy, check that `/.well-known/openid-configuration` returns JSON: before the routes existed the SPA's `index.html` was served (and edge-cached) there, so purge the Cloudflare cache for `/.well-known/*` if needed.
 
