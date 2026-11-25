@@ -1,10 +1,13 @@
-// Generates the RS256 signing key for Deplodash's OIDC issuer.
-//
-//   node scripts/generate-oidc-signing-key.ts | pnpm exec wrangler secret put OIDC_SIGNING_KEY
-//
-// stdout: the private key as PKCS#8 PEM — nothing else, so it can be piped.
-// Hints go to stderr. The `kid` is not printed: it is the RFC 7638 thumbprint
-// and shows up in /.well-known/jwks.json once deployed.
+/**
+ * @fileoverview
+ * Generates the RS256 signing key for Deplodash's OIDC issuer.
+ *
+ *   node scripts/generate-oidc-signing-key.ts | pnpm exec wrangler secret put OIDC_SIGNING_KEY
+ *
+ * stdout: the private key as PKCS#8 PEM — nothing else, so it can be piped.
+ * Hints go to stderr. The `kid` is not printed: it is the RFC 7638 thumbprint
+ * and shows up in /.well-known/jwks.json once deployed.
+ */
 
 import { webcrypto } from "node:crypto";
 
