@@ -131,7 +131,7 @@ Deplodash is an OIDC issuer, so agents can get Google Cloud credentials without 
      --member="principal://iam.googleapis.com/projects/<project-number>/locations/global/workloadIdentityPools/agents-pool/subject/agent:<uid>"
    ```
 
-3. The agent calls `POST /api/oidc/token` with the provider as `audience`. The first request returns a consent URL; approve it while signed in as the agent's owner (only the owner can). Approvals are listed under **Cloud Access (OIDC)** on the dashboard and can be revoked there. Revoking stops new identity tokens, after up to about a minute while other Cloudflare locations still serve the cached consent. Tokens already issued stay valid until they expire (10 minutes), and Google credentials already exchanged from them follow Google's own lifetime (one hour by default), so also remove the IAM binding when you need to cut access at once.
+3. The agent calls `POST /api/oidc/token` with the provider as `audience`. The first request returns a consent URL; approve it while signed in as the agent's owner (only the owner can). Approvals are listed under **Cloud Access (OIDC)** on the dashboard and can be revoked there. Revoking stops new identity tokens, after up to about a minute while other Cloudflare locations still serve the cached consent. Identity tokens already issued stay valid until they expire (10 minutes). How long credentials already exchanged from them last is up to Google ([token types](https://docs.cloud.google.com/docs/authentication/token-types)), so also remove the IAM binding when you need to cut access at once.
 
 4. The agent exchanges the ID token at `https://sts.googleapis.com/v1/token`. `/llms.txt` has the exact request.
 
