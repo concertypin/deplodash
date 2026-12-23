@@ -22,7 +22,11 @@ import { ConsentOwnershipError } from "@/errors";
 import { notifyWaiters } from "@/token/wait-notifier";
 import { APPROVABLE_SCOPES, expandCompoundScopes } from "@/github/scopes";
 import { isRateLimited } from "@/rate-limit";
-import { findAgentByUid, isOidcOwner } from "@/middleware/agent-auth";
+import {
+    agentExists,
+    findAgentByUid,
+    isOidcOwner,
+} from "@/middleware/agent-auth";
 import { parseAudience } from "@/oidc/audience";
 import { OidcConsentService, oidcWaiterKey } from "@/oidc/consent";
 
@@ -168,6 +172,12 @@ export const consentRouter = new Hono<HonoEnv>()
                     },
                     403
                 );
+            }
+
+            // Before any side effect: a consent for a free name would go to
+            // whoever registers it.
+            if (!(await agentExists(c.env.DB, agent_id))) {
+                return c.json({ error: "Agent not found" }, 404);
             }
 
             const tokenService = new TokenService(c.env.DB);

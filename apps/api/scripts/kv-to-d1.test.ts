@@ -102,8 +102,9 @@ void test("migrates agents, consents and OIDC consents into the schema", () => {
             expires_at: NOW + 100,
         }
     );
-    db.exec("DELETE FROM agents WHERE token = 't1'");
+    db.exec("DELETE FROM agents");
     assert.equal(db.prepare("SELECT 1 FROM oidc_consents").get(), undefined);
+    assert.equal(db.prepare("SELECT 1 FROM consents").get(), undefined);
 });
 
 void test("keeps the newest consent when casings collide, in either order", () => {
@@ -113,8 +114,8 @@ void test("keeps the newest consent when casings collide, in either order", () =
         granted_at: "2026-02-01T00:00:00.000Z",
     });
     for (const entries of [
-        [older, newer],
-        [newer, older],
+        [agent("t", "a"), older, newer],
+        [agent("t", "a"), newer, older],
     ]) {
         const result = convert(entries, NOW);
         assert.deepEqual(
@@ -128,24 +129,26 @@ void test("keeps the newest consent when casings collide, in either order", () =
 void test("skips malformed, unowned and expired records", () => {
     const result = convert(
         [
+            agent("t", "a"),
             { name: "agent_tokens:secret-token-value", value: { nope: 1 } },
             { name: "consent:a:o/r:h", value: "not json" },
             { name: "consent:a:o/r:h2", value: { repo: "o/r" } },
             consent("owner/repo:h"), // from before consents were per agent
             consent("a:o/r:h3", {}, NOW),
+            consent("revoked-agent:o/r:h"),
             oidcConsent(UID),
         ],
         NOW
     );
-    assert.equal(result.skipped.length, 6);
-    assert.equal(toSql(result), "");
+    assert.equal(result.skipped.length, 7);
+    assert.deepEqual([result.consents, result.oidcConsents], [[], []]);
     assert.ok(!JSON.stringify(result.skipped).includes("secret-token-value"));
 });
 
 void test("gives consents without a KV expiry 90 days", () => {
     const entry = consent("a:o/r:h");
     delete entry.expiration;
-    const result = convert([entry], NOW);
+    const result = convert([agent("t", "a"), entry], NOW);
     assert.equal(result.consents[0]?.expires_at, NOW + 90 * 86400);
     assert.equal(result.notes.length, 1);
 });

@@ -104,9 +104,11 @@ about a minute and listed at most 1000 keys per page).
 - `agent_id` is unique in the database, not only checked by the dashboard.
 - Agent tokens are stored in plain text because the dashboard shows them again.
   Anyone with D1 access to the account can read them, as was the case with KV.
-- Repository consents are keyed by `agent_id` and outlive the agent token, so
-  an agent re-created under the same `agent_id` inherits them until they expire
-  or are revoked. OIDC consents are keyed by uid and do not have this property.
+- An `agent_id` is a name anyone can register once it is free. Consents and
+  cached tokens therefore reference the agent and are deleted with it, and a
+  consent cannot be recorded for an agent that does not exist. Under KV,
+  repository consents outlived the agent, so another user who registered the
+  same `agent_id` inherited them. The KV migration drops such leftovers.
 
 ---
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { env } from "cloudflare:workers";
-import { clearDb } from "@tests/helpers";
+import { clearDb, seedAgents } from "@tests/helpers";
 import { TokenService } from "@/token/service";
 
 describe("findConsentScopes — Granular Scopes & Edge Cases", () => {
@@ -8,6 +8,7 @@ describe("findConsentScopes — Granular Scopes & Edge Cases", () => {
 
     beforeEach(async () => {
         await clearDb(env.DB);
+        await seedAgents(env.DB, "agent-a");
         service = new TokenService(env.DB);
     });
 

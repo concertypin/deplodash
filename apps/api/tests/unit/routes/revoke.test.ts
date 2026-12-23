@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { clearDb, TEST_SECRET, contains } from "@tests/helpers";
+import { clearDb, TEST_SECRET, contains, seedAgents } from "@tests/helpers";
 import { Hono } from "hono";
 import type { HonoEnv } from "@/types";
 import { consentRouter } from "@/routes/consent";
@@ -23,6 +23,7 @@ describe("POST /api/consent/revoke", () => {
 
     beforeEach(async () => {
         await clearDb(env.DB);
+        await seedAgents(env.DB, "test-agent");
         mockFetch = vi.fn<typeof fetch>();
         mockFetch.mockResolvedValue(
             Response.json({

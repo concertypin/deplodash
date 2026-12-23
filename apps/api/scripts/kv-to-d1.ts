@@ -119,6 +119,7 @@ function convertConsents(
     now: number,
     result: Conversion
 ): void {
+    const agentIds = new Set(result.agents.map((agent) => agent.agent_id));
     const byKey = new Map<string, Row>();
     for (const { name, value, expiration } of entries) {
         // The repository and the hash never contain ":", an agent_id may.
@@ -137,6 +138,11 @@ function convertConsents(
         }
         if (expiration !== undefined && expiration <= now) {
             result.skipped.push(`expired consent: ${name}`);
+            continue;
+        }
+        // KV kept consents after a revocation, for the next agent of that name.
+        if (!agentIds.has(agentId)) {
+            result.skipped.push(`consent of a revoked agent: ${name}`);
             continue;
         }
         if (expiration === undefined) {
@@ -211,7 +217,7 @@ function insert(table: string, row: Row): string {
     );
 }
 
-/** INSERT statements for every row; agents first, OIDC consents need them. */
+/** INSERT statements for every row; agents first, consents reference them. */
 export function toSql(result: Conversion): string {
     return [
         ...result.agents.map((row) => insert("agents", row)),

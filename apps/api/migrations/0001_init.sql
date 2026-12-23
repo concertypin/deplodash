@@ -16,10 +16,10 @@ CREATE TABLE agents (
     uid TEXT UNIQUE
 ) STRICT;
 
--- No foreign key to `agents`: a consent belongs to the agent_id and outlives
--- the token it was requested with.
+-- Everything an agent was granted dies with it (cascade). An agent_id is only a
+-- name: once free, anyone can register it and must not inherit its access.
 CREATE TABLE consents (
-    agent_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL REFERENCES agents (agent_id) ON DELETE CASCADE,
     -- Lowercased repository name; `repo` keeps the casing it was granted with.
     repo_key TEXT NOT NULL,
     scopes_hash TEXT NOT NULL,
@@ -35,7 +35,6 @@ CREATE TABLE consents (
 CREATE INDEX consents_granted_by ON consents (granted_by);
 CREATE INDEX consents_expires_at ON consents (expires_at);
 
--- Dies with the agent token: deleting the agent deletes its OIDC consents.
 CREATE TABLE oidc_consents (
     agent_uid TEXT NOT NULL REFERENCES agents (uid) ON DELETE CASCADE,
     audience TEXT NOT NULL,
@@ -49,7 +48,7 @@ CREATE TABLE oidc_consents (
 -- GitHub installation tokens. `expires_at` is when to stop serving the row,
 -- `token_expires_at` is GitHub's own expiry, returned to the agent.
 CREATE TABLE token_cache (
-    agent_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL REFERENCES agents (agent_id) ON DELETE CASCADE,
     repo_key TEXT NOT NULL,
     scopes_hash TEXT NOT NULL,
     token TEXT NOT NULL,

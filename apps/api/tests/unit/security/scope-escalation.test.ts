@@ -4,7 +4,7 @@ import { env } from "cloudflare:workers";
 import { consentRouter } from "@/routes/consent";
 import { sessionMiddleware } from "@/middleware";
 import type { HonoEnv } from "@/types";
-import { clearDb, makeBaseEnv } from "@tests/helpers";
+import { clearDb, makeBaseEnv, seedAgents } from "@tests/helpers";
 
 const BASE_ENV: HonoEnv["Bindings"] = {
     ...makeBaseEnv(),
@@ -15,6 +15,7 @@ const BASE_ENV: HonoEnv["Bindings"] = {
 describe("Direct consent scope validation", () => {
     beforeEach(async () => {
         await clearDb(env.DB);
+        await seedAgents(env.DB, "test-agent");
         vi.stubGlobal(
             "fetch",
             vi.fn<typeof fetch>(() =>

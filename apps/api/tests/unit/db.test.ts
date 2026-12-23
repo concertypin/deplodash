@@ -5,11 +5,12 @@ import app from "@/index";
 import { nowSeconds } from "@/db";
 import { GitHubApp } from "@/github/app";
 import { TokenService } from "@/token/service";
-import { clearDb, makeBaseEnv } from "@tests/helpers";
+import { clearDb, makeBaseEnv, seedAgents } from "@tests/helpers";
 
 describe("scheduled cleanup", () => {
     beforeEach(async () => {
         await clearDb(env.DB);
+        await seedAgents(env.DB, "agent");
     });
 
     it("deletes expired rows and keeps live ones", async () => {
@@ -66,6 +67,7 @@ describe("scheduled cleanup", () => {
 describe("GitHub lookup cache", () => {
     it("serves a cached installation ID without calling GitHub", async () => {
         await clearDb(env.DB);
+        await seedAgents(env.DB, "agent");
         await env.DB.prepare("INSERT INTO github_cache VALUES (?, '42', ?)")
             .bind("installation_id::myorg", nowSeconds() + 60)
             .run();

@@ -125,6 +125,18 @@ export function isOidcOwner(
     );
 }
 
+/** Whether an agent is currently registered under `agentId`. */
+export async function agentExists(
+    db: D1Database,
+    agentId: string
+): Promise<boolean> {
+    const row = await db
+        .prepare("SELECT 1 FROM agents WHERE agent_id = ?")
+        .bind(agentId)
+        .first();
+    return row !== null;
+}
+
 /** Find an agent token record by its uid. */
 export async function findAgentByUid(
     db: D1Database,
@@ -138,7 +150,9 @@ export async function findAgentByUid(
 }
 
 /**
- * Revoke an agent token. Its OIDC consents are deleted with it (cascade).
+ * Revoke an agent token. Its consents, OIDC consents and cached tokens are
+ * deleted with it (cascade), so whoever registers the agent_id next starts
+ * without access.
  */
 export async function revokeAgentToken(
     db: D1Database,

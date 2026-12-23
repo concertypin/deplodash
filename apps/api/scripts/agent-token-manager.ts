@@ -14,7 +14,12 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { DATABASE, runWrangler, sqlLiteral } from "./d1-cli.ts";
+import {
+    DATABASE,
+    runWrangler,
+    sqlLiteral,
+    withPrivateFile,
+} from "./d1-cli.ts";
 
 interface AgentRow {
     token: string;
@@ -72,13 +77,31 @@ async function listTokens(): Promise<void> {
 async function createToken(agentId: string, label: string): Promise<void> {
     const token = randomBytes(24).toString("hex");
     console.log(`Registering token for agent "${agentId}"...`);
-    const values = [token, agentId, label, new Date().toISOString()];
-    const created = await query<{ agent_id: string }>(
+    const createdAt = new Date().toISOString();
+    const values = [token, agentId, label, createdAt];
+    // D1 keeps the text of `--command` queries for its query insights, but not
+    // of file imports, so the new token goes through a file.
+    await withPrivateFile(
+        "create.sql",
         `INSERT INTO agents (token, agent_id, label, created_at) ` +
             `VALUES (${values.map(sqlLiteral).join(", ")}) ` +
-            `ON CONFLICT (agent_id) DO NOTHING RETURNING agent_id`
+            `ON CONFLICT (agent_id) DO NOTHING;`,
+        (path) =>
+            runWrangler([
+                "d1",
+                "execute",
+                DATABASE,
+                target,
+                "--yes",
+                "--file",
+                path,
+            ])
     );
-    if (created.length === 0) {
+    // An import returns no rows: check that the stored row is ours.
+    const [row] = await query<{ created_at: string }>(
+        `SELECT created_at FROM agents WHERE agent_id = ${sqlLiteral(agentId)}`
+    );
+    if (row?.created_at !== createdAt) {
         throw new Error(`Agent ID "${agentId}" already exists`);
     }
     console.log(`\n  Token: ${token}\n`);

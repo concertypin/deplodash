@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { env } from "cloudflare:workers";
-import { clearDb } from "@tests/helpers";
+import { clearDb, seedAgents } from "@tests/helpers";
 import { TokenService } from "@/token/service";
 import { nowSeconds } from "@/db";
 
@@ -8,6 +8,13 @@ describe("TokenService — consent", () => {
     let service: TokenService;
     beforeEach(async () => {
         await clearDb(env.DB);
+        await seedAgents(
+            env.DB,
+            "agent-123",
+            "agent-a",
+            "agent-b",
+            "test-agent"
+        );
         service = new TokenService(env.DB);
     });
 

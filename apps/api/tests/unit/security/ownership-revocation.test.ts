@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { env } from "cloudflare:workers";
-import { clearDb } from "@tests/helpers";
+import { clearDb, seedAgents } from "@tests/helpers";
 import { TokenService } from "@/token/service";
 import { ConsentOwnershipError } from "@/errors";
 
@@ -9,6 +9,7 @@ describe("Consent Ownership — Cross-User Revocation Prevention", () => {
 
     beforeEach(async () => {
         await clearDb(env.DB);
+        await seedAgents(env.DB, "agent-a", "agent-b");
         service = new TokenService(env.DB);
     });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, assert, beforeEach } from "vitest";
 import { env } from "cloudflare:workers";
-import { clearDb } from "@tests/helpers";
+import { clearDb, seedAgents } from "@tests/helpers";
 import { TokenService } from "@/token/service";
 
 describe("TokenService — cache & requestToken", () => {
@@ -8,6 +8,7 @@ describe("TokenService — cache & requestToken", () => {
 
     beforeEach(async () => {
         await clearDb(env.DB);
+        await seedAgents(env.DB, "test-agent");
         service = new TokenService(env.DB);
     });
 

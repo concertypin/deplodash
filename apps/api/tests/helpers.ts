@@ -65,11 +65,11 @@ export function jsonResponse(data: unknown, status = 200): Response {
 
 /**
  * Empty every table. Call in beforeEach to give each test a clean slate.
- * Deleting `agents` also deletes `oidc_consents` (cascade).
+ * Deleting `agents` also deletes consents and cached tokens (cascade).
  */
 export async function clearDb(db: D1Database): Promise<void> {
     await db.batch(
-        ["agents", "consents", "token_cache", "github_cache"].map((table) =>
+        ["agents", "github_cache"].map((table) =>
             db.prepare(`DELETE FROM ${table}`)
         )
     );
@@ -100,6 +100,16 @@ export async function insertAgent(
             agent.uid ?? null
         )
         .run();
+}
+
+/** Register bare agents, which consents and cached tokens must reference. */
+export async function seedAgents(
+    db: D1Database,
+    ...agentIds: string[]
+): Promise<void> {
+    for (const id of agentIds) {
+        await insertAgent(db, { token: `seed-${id}`, agent_id: id });
+    }
 }
 
 /**
