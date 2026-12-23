@@ -155,7 +155,53 @@ export class ConsentService {
         grantedBy?: string,
         repoMode: RepositoryMode = "existing-only"
     ): Promise<void> {
-        await this.db
+        const statement = await this.insertStatement(
+            agentId,
+            repo,
+            scopes,
+            requestedScopes,
+            grantedBy,
+            repoMode
+        );
+        await statement.run();
+    }
+
+    /**
+     * Record one consent per scope, so each can be revoked on its own.
+     * All or nothing: a batch is a transaction (and a single round trip).
+     */
+    async recordScopeConsents(
+        agentId: string,
+        repo: string,
+        scopes: string[],
+        grantedBy: string,
+        repoMode: RepositoryMode
+    ): Promise<void> {
+        await this.db.batch(
+            await Promise.all(
+                scopes.map((scope) =>
+                    this.insertStatement(
+                        agentId,
+                        repo,
+                        [scope],
+                        scopes,
+                        grantedBy,
+                        repoMode
+                    )
+                )
+            )
+        );
+    }
+
+    private async insertStatement(
+        agentId: string,
+        repo: string,
+        scopes: string[],
+        requestedScopes: string[] | undefined,
+        grantedBy: string | undefined,
+        repoMode: RepositoryMode
+    ): Promise<D1PreparedStatement> {
+        return this.db
             .prepare(
                 `INSERT OR REPLACE INTO consents
                     (agent_id, repo_key, scopes_hash, repo, scopes,
@@ -173,8 +219,7 @@ export class ConsentService {
                 grantedBy || null,
                 repoMode,
                 nowSeconds() + CONSENT_TTL_SECONDS
-            )
-            .run();
+            );
     }
 
     // ─── List ────────────────────────────────────────────────────────────────

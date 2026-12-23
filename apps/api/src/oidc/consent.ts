@@ -8,6 +8,7 @@
  * the same `agent_id` gets a new uid and starts with no consent.
  */
 
+import { OWNED_BY_USER_SQL } from "@/middleware/agent-auth";
 import type { ParsedAudience } from "@/oidc/audience";
 
 /**
@@ -71,6 +72,24 @@ export class OidcConsentService {
             )
             .bind(agentUid, audience)
             .run();
+    }
+
+    /** Every OIDC consent of the agents owned by `user`, in one query. */
+    async listForOwner(user: {
+        login: string;
+        id: number;
+    }): Promise<OidcConsentRecord[]> {
+        const { results } = await this.db
+            .prepare(
+                `SELECT c.agent_id, c.agent_uid, c.audience, c.provider,
+                        c.granted_by, c.granted_at
+                 FROM oidc_consents c JOIN agents ON agents.uid = c.agent_uid
+                 WHERE ${OWNED_BY_USER_SQL}
+                 ORDER BY agents.token, c.granted_at`
+            )
+            .bind(user.id, user.login)
+            .all<OidcConsentRecord>();
+        return results;
     }
 
     async listForAgent(agentUid: string): Promise<OidcConsentRecord[]> {

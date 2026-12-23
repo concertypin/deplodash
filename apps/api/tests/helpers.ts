@@ -85,21 +85,78 @@ export async function insertAgent(
         token: string;
         agent_id: string;
         created_by?: string;
+        created_by_id?: number;
         uid?: string;
     }
 ): Promise<void> {
     await db
         .prepare(
-            `INSERT INTO agents (token, agent_id, label, created_at, created_by, uid)
-             VALUES (?1, ?2, ?2, '2026-01-01T00:00:00.000Z', ?3, ?4)`
+            `INSERT INTO agents (token, agent_id, label, created_at, created_by, created_by_id, uid)
+             VALUES (?1, ?2, ?2, '2026-01-01T00:00:00.000Z', ?3, ?4, ?5)`
         )
         .bind(
             agent.token,
             agent.agent_id,
             agent.created_by ?? null,
+            agent.created_by_id ?? null,
             agent.uid ?? null
         )
         .run();
+}
+
+/**
+ * Wrap a D1 database to count round trips: every executed statement is one,
+ * and so is a whole `batch()`. Use it to pin that a request does not issue one
+ * query per row (N+1).
+ */
+export function countRoundTrips(db: D1Database): {
+    db: D1Database;
+    count: () => number;
+} {
+    let count = 0;
+    const originals = new WeakMap<D1PreparedStatement, D1PreparedStatement>();
+
+    function wrap(statement: D1PreparedStatement): D1PreparedStatement {
+        const proxy = new Proxy(statement, {
+            get(target, key) {
+                if (key === "bind") {
+                    return (...values: unknown[]) =>
+                        wrap(target.bind(...values));
+                }
+                const value: unknown = Reflect.get(target, key);
+                if (typeof value !== "function") return value;
+                return (...args: unknown[]): unknown => {
+                    count++;
+                    return Reflect.apply(value, target, args);
+                };
+            },
+        });
+        originals.set(proxy, statement);
+        return proxy;
+    }
+
+    const counted = new Proxy(db, {
+        get(target, key) {
+            if (key === "prepare") {
+                return (sql: string) => wrap(target.prepare(sql));
+            }
+            if (key === "batch") {
+                return (statements: D1PreparedStatement[]) => {
+                    count++;
+                    return target.batch(
+                        statements.map((s) => originals.get(s) ?? s)
+                    );
+                };
+            }
+            const value: unknown = Reflect.get(target, key);
+            if (typeof value !== "function") return value;
+            return (...args: unknown[]): unknown => {
+                count++;
+                return Reflect.apply(value, target, args);
+            };
+        },
+    });
+    return { db: counted, count: () => count };
 }
 
 /** Register bare agents, which consents and cached tokens must reference. */

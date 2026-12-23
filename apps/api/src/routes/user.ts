@@ -84,24 +84,10 @@ export const userRouter = new Hono<HonoEnv>()
     .get("/oidc-consents", sessionMiddleware(), authGuard(), async (c) => {
         const client = c.get("client")!;
         const user = await client.getUser();
-        const consents = new OidcConsentService(c.env.DB);
-        const agents = (await listAgentTokens(c.env.DB)).filter(
-            (t) => isAgentOwner(t.info, user) && t.info.uid
+        const consents = await new OidcConsentService(c.env.DB).listForOwner(
+            user
         );
-        const items = [];
-        for (const agent of agents) {
-            for (const record of await consents.listForAgent(agent.info.uid!)) {
-                items.push({
-                    agent_id: record.agent_id,
-                    agent_uid: record.agent_uid,
-                    audience: record.audience,
-                    provider: record.provider,
-                    granted_by: record.granted_by,
-                    granted_at: record.granted_at,
-                });
-            }
-        }
-        return c.json({ consents: items });
+        return c.json({ consents });
     })
 
     // Agent token management routes
@@ -109,8 +95,7 @@ export const userRouter = new Hono<HonoEnv>()
         const client = c.get("client")!;
         const user = await client.getUser();
 
-        const allTokens = await listAgentTokens(c.env.DB);
-        const userTokens = allTokens.filter((t) => isAgentOwner(t.info, user));
+        const userTokens = await listAgentTokens(c.env.DB, user);
 
         // Agents created before OIDC support have no uid and never get one
         // at runtime (see isOidcOwner), so they have no OIDC subject.

@@ -73,6 +73,23 @@ export class TokenService {
         );
     }
 
+    /** @see ConsentService.recordScopeConsents */
+    recordScopeConsents(
+        agentId: string,
+        repo: string,
+        scopes: string[],
+        grantedBy: string,
+        repoMode: RepositoryMode
+    ): Promise<void> {
+        return this.consentService.recordScopeConsents(
+            agentId,
+            repo,
+            scopes,
+            grantedBy,
+            repoMode
+        );
+    }
+
     /** @see ConsentService.listConsents */
     listConsents(grantedBy?: string) {
         return this.consentService.listConsents(grantedBy);

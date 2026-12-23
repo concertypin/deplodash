@@ -77,6 +77,8 @@ describe("agentAuthMiddleware", () => {
     });
 });
 
+const OWNER = { login: "owner", id: 1 };
+
 describe("registerAgentToken / revokeAgentToken / listAgentTokens", () => {
     beforeEach(async () => {
         await clearDb(env.DB);
@@ -86,10 +88,24 @@ describe("registerAgentToken / revokeAgentToken / listAgentTokens", () => {
         const { registerAgentToken, listAgentTokens } =
             await import("@/middleware/agent-auth");
 
-        await registerAgentToken(MIN_ENV.DB, "token-1", "agent-1", "Agent One");
-        await registerAgentToken(MIN_ENV.DB, "token-2", "agent-2", "Agent Two");
+        await registerAgentToken(
+            MIN_ENV.DB,
+            "token-1",
+            "agent-1",
+            "Agent One",
+            OWNER.login,
+            OWNER.id
+        );
+        await registerAgentToken(
+            MIN_ENV.DB,
+            "token-2",
+            "agent-2",
+            "Agent Two",
+            OWNER.login,
+            OWNER.id
+        );
 
-        const tokens = await listAgentTokens(MIN_ENV.DB);
+        const tokens = await listAgentTokens(MIN_ENV.DB, OWNER);
         expect(tokens).toHaveLength(2);
         const agentIds = tokens.map((t) => t.info.agent_id).sort();
         expect(agentIds).toEqual(["agent-1", "agent-2"]);
@@ -115,7 +131,7 @@ describe("registerAgentToken / revokeAgentToken / listAgentTokens", () => {
 
     it("returns empty list when no tokens exist", async () => {
         const { listAgentTokens } = await import("@/middleware/agent-auth");
-        const tokens = await listAgentTokens(MIN_ENV.DB);
+        const tokens = await listAgentTokens(MIN_ENV.DB, OWNER);
         expect(tokens).toEqual([]);
     });
 
@@ -125,7 +141,14 @@ describe("registerAgentToken / revokeAgentToken / listAgentTokens", () => {
 
         const results = await Promise.allSettled(
             ["token-1", "token-2"].map((token) =>
-                registerAgentToken(env.DB, token, "contested")
+                registerAgentToken(
+                    env.DB,
+                    token,
+                    "contested",
+                    undefined,
+                    OWNER.login,
+                    OWNER.id
+                )
             )
         );
         expect(results.map((r) => r.status).sort()).toEqual([
@@ -135,7 +158,7 @@ describe("registerAgentToken / revokeAgentToken / listAgentTokens", () => {
         expect(
             results.find((r) => r.status === "rejected")?.reason
         ).toBeInstanceOf(DuplicateAgentIdError);
-        expect(await listAgentTokens(env.DB)).toHaveLength(1);
+        expect(await listAgentTokens(env.DB, OWNER)).toHaveLength(1);
     });
 });
 

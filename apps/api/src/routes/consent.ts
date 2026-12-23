@@ -208,16 +208,13 @@ export const consentRouter = new Hono<HonoEnv>()
                     }
                 }
             }
-            for (const scope of expandedList) {
-                await tokenService.recordConsent(
-                    agent_id,
-                    repo,
-                    [scope],
-                    expandedList,
-                    grantedBy,
-                    repo_mode
-                );
-            }
+            await tokenService.recordScopeConsents(
+                agent_id,
+                repo,
+                expandedList,
+                grantedBy,
+                repo_mode
+            );
             notifyWaiters(repo, agent_id);
             return c.json({ status: "ok" });
         } catch (err: unknown) {

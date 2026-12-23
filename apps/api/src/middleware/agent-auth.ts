@@ -106,6 +106,13 @@ export function isAgentOwner(
 }
 
 /**
+ * `isAgentOwner` as a SQL condition on `agents`, so that listing does not
+ * load other users' tokens. Bind the user's id as ?1 and login as ?2.
+ */
+export const OWNED_BY_USER_SQL =
+    "(agents.created_by_id = ?1 OR (agents.created_by_id IS NULL AND agents.created_by = ?2))";
+
+/**
  * Whether `user` may change the agent's OIDC access. Stricter than
  * `isAgentOwner`: only agents with a uid and a recorded owner id qualify.
  *
@@ -162,13 +169,17 @@ export async function revokeAgentToken(
 }
 
 /**
- * List all registered agent tokens.
+ * List the agent tokens owned by `user` (see `isAgentOwner`).
  */
 export async function listAgentTokens(
-    db: D1Database
+    db: D1Database,
+    user: { login: string; id: number }
 ): Promise<Array<{ token: string; info: AgentInfo }>> {
     const { results } = await db
-        .prepare("SELECT * FROM agents ORDER BY token")
+        .prepare(
+            `SELECT * FROM agents WHERE ${OWNED_BY_USER_SQL} ORDER BY token`
+        )
+        .bind(user.id, user.login)
         .all<AgentRow>();
     return results.map((row) => ({ token: row.token, info: toAgentInfo(row) }));
 }

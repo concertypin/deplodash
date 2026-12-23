@@ -120,9 +120,10 @@ describe("POST /api/consent", () => {
     });
 
     it("returns 500 when recording fails", async () => {
-        vi.spyOn(TokenService.prototype, "recordConsent").mockRejectedValue(
-            new Error("D1 write failed")
-        );
+        vi.spyOn(
+            TokenService.prototype,
+            "recordScopeConsents"
+        ).mockRejectedValue(new Error("D1 write failed"));
         const resp = await consentPost({
             repo: "testuser/repo",
             scopes: "contents:read",

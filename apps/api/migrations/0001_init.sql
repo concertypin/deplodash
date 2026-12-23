@@ -15,6 +15,8 @@ CREATE TABLE agents (
     -- through the CLI; never backfilled.
     uid TEXT UNIQUE
 ) STRICT;
+CREATE INDEX agents_created_by_id ON agents (created_by_id);
+CREATE INDEX agents_created_by ON agents (created_by);
 
 -- Everything an agent was granted dies with it (cascade). An agent_id is only a
 -- name: once free, anyone can register it and must not inherit its access.
