@@ -1,77 +1,71 @@
 /**
- * Token cache — GitHub Installation Token caching via Cloudflare KV.
- *
- * KV key layout:
- *   gh_token_v2:${agentId}:${repo}:${scopesHash}    → CachedToken
+ * Token cache — GitHub Installation Token caching in D1 (`token_cache`).
  *
  * Cache entries expire 5 minutes before the actual token expiry,
- * with a maximum TTL of 1 hour.
+ * with a maximum lifetime of 1 hour.
  */
 
 import { hashScopes } from "@/github/scopes";
 import type { CachedToken } from "@/types";
+import { nowSeconds } from "@/db";
 import { normalizeRepo } from "@/helpers";
-import * as z from "zod";
 
-const dropBufferTime = 5 * 60 * 1000;
-
-const kvSchema = z.object({
-    token: z.string(),
-    expires_at: z.string(),
-});
-
-function tokenCacheKey(
-    agentId: string,
-    repo: string,
-    scopesHash: string
-): string {
-    return `gh_token_v2:${agentId}:${normalizeRepo(repo)}:${scopesHash}`;
-}
+const DROP_BUFFER_SECONDS = 5 * 60;
+const MAX_CACHE_SECONDS = 3600;
 
 /**
  * Retrieve a cached token, or null if not cached / expired.
  */
 export async function getCachedToken(
-    kv: KVNamespace,
+    db: D1Database,
     agentId: string,
     repo: string,
     scopes: string[]
 ): Promise<CachedToken | null> {
-    const hash = await hashScopes(scopes);
-    const key = tokenCacheKey(agentId, repo, hash);
-    const value = await kv.get(key, "json");
-    if (!value) return null;
-    const cached = kvSchema.parse(value);
-    const expiresAt = new Date(cached.expires_at).getTime();
-    if (expiresAt - dropBufferTime < Date.now()) {
-        await kv.delete(key);
-        return null;
-    }
-    return cached;
+    return await db
+        .prepare(
+            `SELECT token, token_expires_at AS expires_at FROM token_cache
+             WHERE agent_id = ? AND repo_key = ? AND scopes_hash = ?
+               AND expires_at > ?`
+        )
+        .bind(
+            agentId,
+            normalizeRepo(repo),
+            await hashScopes(scopes),
+            nowSeconds()
+        )
+        .first<CachedToken>();
 }
 
 /**
  * Cache a GitHub Installation Token.
- * Skips caching if the token is too close to expiry (within 5 min + buffer).
+ * Skips caching if the token is too close to expiry (within 5 min).
  */
 export async function cacheToken(
-    kv: KVNamespace,
+    db: D1Database,
     agentId: string,
     repo: string,
     scopes: string[],
     token: string,
     expiresAt: string
 ): Promise<void> {
-    const hash = await hashScopes(scopes);
-    const key = tokenCacheKey(agentId, repo, hash);
-    const cached: CachedToken = { token, expires_at: expiresAt };
-    const expiresAtMs = new Date(expiresAt).getTime();
-    const safeUntil = expiresAtMs - dropBufferTime;
-    if (safeUntil <= Date.now()) {
-        return;
-    }
-    const ttl = Math.floor((safeUntil - Date.now()) / 1000);
-    await kv.put(key, JSON.stringify(cached), {
-        expirationTtl: Math.min(ttl, 3600),
-    });
+    const now = nowSeconds();
+    const safeUntil =
+        Math.floor(new Date(expiresAt).getTime() / 1000) - DROP_BUFFER_SECONDS;
+    if (safeUntil <= now) return;
+    await db
+        .prepare(
+            `INSERT OR REPLACE INTO token_cache
+                (agent_id, repo_key, scopes_hash, token, token_expires_at, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+            agentId,
+            normalizeRepo(repo),
+            await hashScopes(scopes),
+            token,
+            expiresAt,
+            Math.min(safeUntil, now + MAX_CACHE_SECONDS)
+        )
+        .run();
 }

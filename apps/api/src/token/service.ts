@@ -1,5 +1,5 @@
 /**
- * Token Service — consent management + GitHub token cache via Cloudflare KV.
+ * Token Service — consent management + GitHub token cache in D1.
  *
  * Facade that composes ConsentService and token cache functions.
  */
@@ -18,11 +18,11 @@ export type TokenRequestResult =
 
 export class TokenService {
     private consentService: ConsentService;
-    private kv: KVNamespace;
+    private db: D1Database;
 
-    constructor(kv: KVNamespace) {
-        this.kv = kv;
-        this.consentService = new ConsentService(kv);
+    constructor(db: D1Database) {
+        this.db = db;
+        this.consentService = new ConsentService(db);
     }
 
     // ─── Consent methods (delegated) ─────────────────────────────────────────
@@ -110,7 +110,7 @@ export class TokenService {
 
     /** @see getCachedToken */
     getCachedToken(agentId: string, repo: string, scopes: string[]) {
-        return getCachedToken(this.kv, agentId, repo, scopes);
+        return getCachedToken(this.db, agentId, repo, scopes);
     }
 
     /** @see cacheToken */
@@ -121,7 +121,7 @@ export class TokenService {
         token: string,
         expiresAt: string
     ): Promise<void> {
-        return cacheToken(this.kv, agentId, repo, scopes, token, expiresAt);
+        return cacheToken(this.db, agentId, repo, scopes, token, expiresAt);
     }
 
     // ─── High-level flow ────────────────────────────────────────────────────

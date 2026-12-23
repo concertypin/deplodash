@@ -29,9 +29,9 @@ export type Env = {
      */
     GITHUB_ADMIN_USERS?: string;
     /**
-     * Cloudflare KV namespace for agent tokens, consent records, and token cache.
+     * D1 database for agent tokens, consent records, and caches.
      */
-    KV: KVNamespace;
+    DB: D1Database;
     /**
      * GitHub App ID (required for token issuance).
      */
@@ -121,7 +121,7 @@ export type GitHubUser = {
 };
 
 /**
- * An agent token record stored in KV.
+ * An agent token record.
  */
 export type AgentInfo = {
     agent_id: string;
@@ -136,28 +136,7 @@ export type AgentInfo = {
 };
 
 /**
- * A consent record stored in KV.
- * Stored under key `consent:${repo}:${scopesHash}`.
- */
-export type ConsentRecord = {
-    /** Repository full name (owner/repo). */
-    repo: string;
-    /** Comma-separated scope list as stored (approved scopes). */
-    scopes: string;
-    /** ISO 8601 timestamp of when consent was granted. */
-    granted_at: string;
-    /** Optional: the agent_id that requested the consent. */
-    agent_id?: string | undefined;
-    /** Optional: the originally requested scopes (before granular filtering). */
-    requested_scopes?: string | undefined;
-    /** GitHub user login who granted this consent. */
-    granted_by?: string | undefined;
-    /** Repository mode at consent time. Omitted defaults to "existing-only". */
-    repo_mode?: RepositoryMode | undefined;
-};
-
-/**
- * A consent record with its KV key info, for dashboard display.
+ * A consent record, for dashboard display.
  */
 export type ConsentEntry = {
     repo: string;
@@ -172,10 +151,6 @@ export type ConsentEntry = {
     /** Repository mode at consent time. Omitted defaults to "existing-only". */
     repo_mode?: RepositoryMode;
 };
-
-/**
- * A cached GitHub Installation Token in KV.
- */
 
 /**
  * Session payload stored in the encrypted session cookie.
@@ -194,6 +169,7 @@ export type SessionPayload = {
     v: 2;
 };
 
+/** A cached GitHub Installation Token. */
 export type CachedToken = {
     token: string;
     expires_at: string;

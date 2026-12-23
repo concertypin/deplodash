@@ -5,16 +5,16 @@ import { Hono } from "hono";
 import type { HonoEnv } from "@/types";
 import { tokenRouter } from "@/routes/token";
 import { env } from "cloudflare:workers";
+import { clearDb } from "@tests/helpers";
 import { registerAgentToken } from "@/middleware/agent-auth";
 
 const errorResponseSchema = z.object({ error: z.string() });
 
 describe("POST /api/token (without GitHub App configured)", () => {
     beforeEach(async () => {
-        const { keys } = await env.KV.list();
-        await Promise.all(keys.map((k) => env.KV.delete(k.name)));
+        await clearDb(env.DB);
         await registerAgentToken(
-            env.KV,
+            env.DB,
             "noapp-agent-token",
             "noapp-agent",
             "No App Agent"
@@ -27,7 +27,7 @@ describe("POST /api/token (without GitHub App configured)", () => {
             GITHUB_CLIENT_ID: "test-client",
             GITHUB_CLIENT_SECRET: "test-secret",
             CALLBACK_URL: "http://localhost:5178/callback",
-            KV: env.KV,
+            DB: env.DB,
             GITHUB_APP_ID: "",
             GITHUB_APP_PRIVATE_KEY: "",
         };

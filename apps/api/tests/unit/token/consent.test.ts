@@ -1,14 +1,14 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { FakeKV } from "@tests/helpers";
+import { env } from "cloudflare:workers";
+import { clearDb } from "@tests/helpers";
 import { TokenService } from "@/token/service";
-import { hashScopes } from "@/github/scopes";
+import { nowSeconds } from "@/db";
 
 describe("TokenService — consent", () => {
-    let kv: FakeKV;
     let service: TokenService;
-    beforeEach(() => {
-        kv = new FakeKV();
-        service = new TokenService(kv as unknown as KVNamespace);
+    beforeEach(async () => {
+        await clearDb(env.DB);
+        service = new TokenService(env.DB);
     });
 
     describe("consent", () => {
@@ -60,79 +60,27 @@ describe("TokenService — consent", () => {
             expect(result).toBe(false);
         });
 
-        it("finds consent stored under the pre-normalization key casing", async () => {
-            // Simulate a grant recorded before repo normalization: the KV key
-            // uses the original casing "Owner/Repo".
+        it("treats repository names as case-insensitive", async () => {
             const scopes = ["contents:read"];
-            const hash = await hashScopes(scopes);
-            const legacyKey = `consent:test-agent:Owner/Repo:${hash}`;
-            await kv.put(
-                legacyKey,
-                JSON.stringify({
-                    repo: "Owner/Repo",
-                    scopes: "contents:read",
-                    granted_at: new Date().toISOString(),
-                })
+            await service.recordConsent(
+                "test-agent",
+                "Owner/Repo",
+                scopes,
+                undefined,
+                "testuser"
             );
-
-            // The agent retrying with the original casing must still find the
-            // pre-normalization grant (fallback to the legacy key format).
-            expect(
-                await service.checkConsent("test-agent", "Owner/Repo", scopes)
-            ).toBe(true);
-            expect(
-                await service.findConsentScopes(
-                    "test-agent",
-                    "Owner/Repo",
-                    scopes
-                )
-            ).toEqual(scopes);
-        });
-
-        it("finds a pre-normalization grant when retried with a different casing", async () => {
-            // Grant stored under "Owner/Repo" before normalization; the agent
-            // retries with "owner/repo". The exact-key fallback cannot match
-            // (keys differ), so the case-insensitive prefix scan must find it.
-            const scopes = ["contents:read"];
-            const hash = await hashScopes(scopes);
-            const legacyKey = `consent:test-agent:Owner/Repo:${hash}`;
-            await kv.put(
-                legacyKey,
-                JSON.stringify({
-                    repo: "Owner/Repo",
-                    scopes: "contents:read",
-                    granted_at: new Date().toISOString(),
-                })
-            );
-
             expect(
                 await service.checkConsent("test-agent", "owner/repo", scopes)
             ).toBe(true);
             expect(
                 await service.findConsentScopes(
                     "test-agent",
-                    "owner/repo",
+                    "OWNER/repo",
                     scopes
                 )
             ).toEqual(scopes);
-            expect(
-                await service.getAllApprovedScopes("test-agent", "owner/repo")
-            ).toEqual(["contents:read"]);
-        });
-
-        it("revokes a pre-normalization grant when called with a different casing", async () => {
-            const scopes = ["contents:read"];
-            const hash = await hashScopes(scopes);
-            const legacyKey = `consent:test-agent:Owner/Repo:${hash}`;
-            await kv.put(
-                legacyKey,
-                JSON.stringify({
-                    repo: "Owner/Repo",
-                    scopes: "contents:read",
-                    granted_at: new Date().toISOString(),
-                    granted_by: "testuser",
-                })
-            );
+            // The casing it was granted with is kept for display.
+            expect((await service.listConsents())[0]?.repo).toBe("Owner/Repo");
 
             await service.revokeConsent(
                 "test-agent",
@@ -140,133 +88,55 @@ describe("TokenService — consent", () => {
                 scopes,
                 "testuser"
             );
-            expect(await kv.get(legacyKey)).toBeNull();
+            expect(await service.listConsents()).toEqual([]);
         });
 
-        it("revokes consent stored under the pre-normalization key casing", async () => {
+        it("keeps the consent when another user tries to revoke it", async () => {
             const scopes = ["contents:read"];
-            const hash = await hashScopes(scopes);
-            const legacyKey = `consent:test-agent:Owner/Repo:${hash}`;
-            await kv.put(
-                legacyKey,
-                JSON.stringify({
-                    repo: "Owner/Repo",
-                    scopes: "contents:read",
-                    granted_at: new Date().toISOString(),
-                    granted_by: "testuser",
-                })
-            );
-
-            await service.revokeConsent(
-                "test-agent",
-                "Owner/Repo",
-                scopes,
-                "testuser"
-            );
-            expect(await kv.get(legacyKey)).toBeNull();
-            expect(
-                await service.checkConsent("test-agent", "Owner/Repo", scopes)
-            ).toBe(false);
-        });
-
-        it("revokes only the caller's record when the tuple has two owners", async () => {
-            // Alice's pre-normalization grant and Bob's normalized grant share
-            // the same agent/repo/scope tuple. Each owner must be able to
-            // revoke their own record without the other's blocking it.
-            const scopes = ["contents:read"];
-            const hash = await hashScopes(scopes);
-            const legacyKey = `consent:test-agent:Owner/Repo:${hash}`;
-            const normalizedKey = `consent:test-agent:owner/repo:${hash}`;
-            const grantedAt = new Date().toISOString();
-            await kv.put(
-                legacyKey,
-                JSON.stringify({
-                    repo: "Owner/Repo",
-                    scopes: "contents:read",
-                    granted_at: grantedAt,
-                    granted_by: "alice",
-                })
-            );
-            await kv.put(
-                normalizedKey,
-                JSON.stringify({
-                    repo: "owner/repo",
-                    scopes: "contents:read",
-                    granted_at: grantedAt,
-                    granted_by: "bob",
-                })
-            );
-
-            await service.revokeConsent(
+            await service.recordConsent(
                 "test-agent",
                 "owner/repo",
                 scopes,
-                "alice"
+                undefined,
+                "someone-else"
             );
-            expect(await kv.get(legacyKey)).toBeNull();
-            expect(await kv.get(normalizedKey)).not.toBeNull();
-
-            await service.revokeConsent(
-                "test-agent",
-                "owner/repo",
-                scopes,
-                "bob"
-            );
-            expect(await kv.get(normalizedKey)).toBeNull();
-        });
-
-        it("rejects revoking a legacy-key consent owned by another user", async () => {
-            const scopes = ["contents:read"];
-            const hash = await hashScopes(scopes);
-            const legacyKey = `consent:test-agent:Owner/Repo:${hash}`;
-            await kv.put(
-                legacyKey,
-                JSON.stringify({
-                    repo: "Owner/Repo",
-                    scopes: "contents:read",
-                    granted_at: new Date().toISOString(),
-                    granted_by: "someone-else",
-                })
-            );
-
             await expect(
                 service.revokeConsent(
                     "test-agent",
-                    "Owner/Repo",
+                    "owner/repo",
                     scopes,
                     "testuser"
                 )
             ).rejects.toThrow("You can only revoke your own consents.");
-            expect(await kv.get(legacyKey)).not.toBeNull();
+            expect(
+                await service.checkConsent("test-agent", "owner/repo", scopes)
+            ).toBe(true);
         });
 
-        it("deletes malformed consent records when read", async () => {
+        it("ignores expired consent everywhere, even before the cleanup ran", async () => {
             const scopes = ["contents:read"];
-            const repo = "broken/repo";
-            const hash = await hashScopes(scopes);
-            const key = `consent:test-agent:${repo}:${hash}`;
-            // Insert a schema-violating (but JSON-parseable) record so
-            // requestToken exercises the malformed-record cleanup path
-            // (not just an empty namespace).
-            await kv.put(key, JSON.stringify({ unexpected: "shape" }));
-
-            const result = await service.requestToken(
-                {
-                    repo,
-                    scopes,
-                    baseUrl: "http://test",
-                    agentId: "test-agent",
-                },
-                () =>
-                    Promise.resolve({
-                        token: "ghs_test",
-                        expires_at: new Date(
-                            Date.now() + 3600000
-                        ).toISOString(),
-                    })
+            await service.recordConsent(
+                "test-agent",
+                "owner/repo",
+                scopes,
+                undefined,
+                "testuser",
+                "create-if-missing"
             );
-            expect(result.status).toBe("needs_consent");
-            expect(await kv.get(key)).toBeNull();
+            await env.DB.prepare("UPDATE consents SET expires_at = ?")
+                .bind(nowSeconds())
+                .run();
+
+            const args = ["test-agent", "owner/repo", scopes] as const;
+            expect(await service.checkConsent(...args)).toBe(false);
+            expect(await service.findConsentScopes(...args)).toBeNull();
+            expect(await service.getConsentRepositoryMode(...args)).toBe(
+                "existing-only"
+            );
+            expect(
+                await service.getAllApprovedScopes("test-agent", "owner/repo")
+            ).toEqual([]);
+            expect(await service.listConsents()).toEqual([]);
         });
     });
 
@@ -307,25 +177,16 @@ describe("TokenService — consent", () => {
     });
 
     it("uses the newest granted_at when consent records overlap a scope", async () => {
-        const prefix = "consent:test-agent:owner/repo:";
-        await kv.put(
-            `${prefix}aaa`,
-            JSON.stringify({
-                repo: "owner/repo",
-                scopes: "contents:read",
-                granted_at: "2026-02-01T00:00:00.000Z",
-                repo_mode: "create-if-missing",
-            })
-        );
-        await kv.put(
-            `${prefix}zzz`,
-            JSON.stringify({
-                repo: "owner/repo",
-                scopes: "contents:read",
-                granted_at: "2026-03-01T00:00:00.000Z",
-                repo_mode: "existing-only",
-            })
-        );
+        const insert = (hash: string, grantedAt: string, mode: string) =>
+            env.DB.prepare(
+                `INSERT INTO consents
+                    (agent_id, repo_key, scopes_hash, repo, scopes, granted_at, repo_mode, expires_at)
+                 VALUES ('test-agent', 'owner/repo', ?, 'owner/repo', 'contents:read', ?, ?, ?)`
+            )
+                .bind(hash, grantedAt, mode, nowSeconds() + 60)
+                .run();
+        await insert("aaa", "2026-02-01T00:00:00.000Z", "create-if-missing");
+        await insert("zzz", "2026-03-01T00:00:00.000Z", "existing-only");
 
         const mode = await service.getConsentRepositoryMode(
             "test-agent",

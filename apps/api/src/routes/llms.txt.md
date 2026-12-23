@@ -12,7 +12,7 @@ Request token issuance with a bearer token in the Authorization header:
 Authorization: Bearer <agent_token>
 ```
 
-Agent tokens are long-lived strings stored in Cloudflare KV. Provision one from the user dashboard (Login → Issue Agent Token).
+Agent tokens are long-lived strings stored in Cloudflare D1. Provision one from the user dashboard (Login → Issue Agent Token).
 
 ### Session auth for user pages and consent
 
@@ -62,7 +62,7 @@ If consent is not already recorded, the API returns a direct consent URL:
 }
 ```
 
-The URL carries the repository, agent ID, requested scopes, and repository mode so a human can approve either an agent-initiated request or a proactive dashboard authorization. The consent page requires an authenticated GitHub session. The server validates the repository authority, approvable scopes, repository mode, and GitHub identity before recording a reusable consent grant in KV.
+The URL carries the repository, agent ID, requested scopes, and repository mode so a human can approve either an agent-initiated request or a proactive dashboard authorization. The consent page requires an authenticated GitHub session. The server validates the repository authority, approvable scopes, repository mode, and GitHub identity before recording a reusable consent grant in D1.
 
 The consent grant can be approved again with the same parameters; approval is not a one-time transaction. Consent records expire after 90 days and can be revoked from the dashboard.
 

@@ -3,7 +3,7 @@
  * wait times out. Shared by the repository and OIDC `/wait` endpoints.
  *
  * Wakes up on an in-isolate notification (`subscribe`) and, because the
- * approving request may land on another isolate, also re-checks KV every
+ * approving request may land on another isolate, also re-checks D1 every
  * `pollIntervalMs`.
  */
 
@@ -50,7 +50,7 @@ export function waitForApproval(options: {
             })();
         };
 
-        // 1. In-isolate notification for instant wake-up; double-check KV.
+        // 1. In-isolate notification for instant wake-up; double-check D1.
         const unsubscribe = subscribe(() =>
             recheck("Error in wait-notifier listener")
         );

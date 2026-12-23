@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { env } from "cloudflare:workers";
+import { clearDb } from "@tests/helpers";
 import { Hono } from "hono";
 import type { HonoEnv } from "@/types";
 import { tokenRouter } from "@/routes/token";
@@ -11,13 +12,13 @@ const BASE_ENV: HonoEnv["Bindings"] = {
     GITHUB_CLIENT_ID: "test-client",
     GITHUB_CLIENT_SECRET: "test-secret",
     CALLBACK_URL: "http://localhost:5178/callback",
-    KV: env.KV,
+    DB: env.DB,
     GITHUB_APP_ID: "123456",
     GITHUB_APP_PRIVATE_KEY: "test",
 };
 
 describe("QUERY /api/wait Memory Leak Regression", () => {
-    let kv: KVNamespace;
+    let db: D1Database;
     const app = new Hono<HonoEnv>();
     app.use("*", async (c, next) => {
         c.env = BASE_ENV;
@@ -26,10 +27,10 @@ describe("QUERY /api/wait Memory Leak Regression", () => {
     app.route("/api", tokenRouter);
 
     beforeEach(async () => {
-        kv = env.KV;
+        db = env.DB;
         vi.useFakeTimers();
         await registerAgentToken(
-            kv,
+            db,
             "test-agent-token",
             "test-agent-123",
             "Test Agent"
@@ -37,8 +38,7 @@ describe("QUERY /api/wait Memory Leak Regression", () => {
     });
 
     afterEach(async () => {
-        const list = await kv.list();
-        await Promise.all(list.keys.map((k) => kv.delete(k.name)));
+        await clearDb(env.DB);
         vi.useRealTimers();
     });
 
@@ -58,7 +58,7 @@ describe("QUERY /api/wait Memory Leak Regression", () => {
         const fetchPromise = app.fetch(req);
 
         // At this point it is pending. Let's record consent.
-        const tokenService = new TokenService(kv);
+        const tokenService = new TokenService(db);
         await tokenService.recordConsent(
             "test-agent-123",
             "owner/repo",

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { env } from "cloudflare:workers";
+import { clearDb } from "@tests/helpers";
 import { Hono } from "hono";
 import type { HonoEnv } from "@/types";
 import { tokenRouter } from "@/routes/token";
@@ -11,14 +12,14 @@ const BASE_ENV: HonoEnv["Bindings"] = {
     GITHUB_CLIENT_ID: "test-client",
     GITHUB_CLIENT_SECRET: "test-secret",
     CALLBACK_URL: "http://localhost:5178/callback",
-    KV: env.KV,
+    DB: env.DB,
     GITHUB_APP_ID: "123456",
     GITHUB_APP_PRIVATE_KEY:
         "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----",
 };
 
 describe("QUERY /wait", () => {
-    let kv: KVNamespace;
+    let db: D1Database;
     const app = new Hono<HonoEnv>();
     app.use("*", async (c, next) => {
         c.env = BASE_ENV;
@@ -27,10 +28,10 @@ describe("QUERY /wait", () => {
     app.route("/api", tokenRouter);
 
     beforeEach(async () => {
-        kv = env.KV;
+        db = env.DB;
         vi.useFakeTimers();
         await registerAgentToken(
-            kv,
+            db,
             "test-agent-token",
             "test-agent-123",
             "Test Agent"
@@ -38,13 +39,12 @@ describe("QUERY /wait", () => {
     });
 
     afterEach(async () => {
-        const list = await kv.list();
-        await Promise.all(list.keys.map((k) => kv.delete(k.name)));
+        await clearDb(env.DB);
         vi.useRealTimers();
     });
 
     it("should return 204 immediately if consent is already granted", async () => {
-        const tokenService = new TokenService(kv);
+        const tokenService = new TokenService(db);
         await tokenService.recordConsent(
             "test-agent-123",
             "owner/repo",
@@ -115,7 +115,7 @@ describe("QUERY /wait", () => {
         await vi.advanceTimersByTimeAsync(10000);
 
         // Record consent
-        const tokenService = new TokenService(kv);
+        const tokenService = new TokenService(db);
         await tokenService.recordConsent(
             "test-agent-123",
             "owner/repo",

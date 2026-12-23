@@ -6,6 +6,7 @@ import * as z from "zod";
 import { tokenRouter } from "@/routes/token";
 import { resetKeyCache } from "@/crypto";
 import { env } from "cloudflare:workers";
+import { clearDb } from "@tests/helpers";
 import { registerAgentToken } from "@/middleware/agent-auth";
 
 const BASE_ENV: HonoEnv["Bindings"] = {
@@ -13,7 +14,7 @@ const BASE_ENV: HonoEnv["Bindings"] = {
     GITHUB_CLIENT_ID: "test-client",
     GITHUB_CLIENT_SECRET: "test-secret",
     CALLBACK_URL: "http://localhost:5178/callback",
-    KV: env.KV,
+    DB: env.DB,
     GITHUB_APP_ID: "123456",
     GITHUB_APP_PRIVATE_KEY:
         "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----",
@@ -29,8 +30,9 @@ describe("POST /api/token (authenticated, needs consent)", () => {
     const client = testClient(app, BASE_ENV);
 
     beforeEach(async () => {
+        await clearDb(env.DB);
         await registerAgentToken(
-            BASE_ENV.KV,
+            BASE_ENV.DB,
             "test-agent-token",
             "test-agent",
             "Test Agent"

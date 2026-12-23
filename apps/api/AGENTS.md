@@ -38,7 +38,7 @@ Set in `.dev.vars` for local dev, or via `wrangler secret put` / Cloudflare dash
 | `GITHUB_CLIENT_SECRET`   | GitHub OAuth App client secret                             |
 | `CALLBACK_URL`           | OAuth callback URL (e.g. `http://localhost:5178/callback`) |
 | `ENCRYPTION_SECRET`      | Encryption key for session cookies                         |
-| `KV`                     | Cloudflare KV namespace (binding, not secret)              |
+| `DB`                     | Cloudflare D1 database (binding, not secret)               |
 | `GITHUB_APP_ID`          | GitHub App ID                                              |
 | `GITHUB_APP_PRIVATE_KEY` | PEM-encoded RSA private key for the GitHub App             |
 
@@ -63,7 +63,7 @@ The OIDC feature (`/.well-known/openid-configuration`, `/.well-known/jwks.json`)
 
 After the first deploy, check that `/.well-known/openid-configuration` returns JSON: before the routes existed the SPA's `index.html` was served (and edge-cached) there, so purge the Cloudflare cache for `/.well-known/*` if needed.
 
-Agent tokens created before OIDC support have no `uid` and get `409` from `/api/oidc/*`. They are never upgraded at runtime: KV reads are cached per location for up to ~60 s, so rewriting `agent_tokens:*` from a request could resurrect a revoked token (see `isOidcOwner`).
+Agent tokens created before OIDC support have no `uid` and get `409` from `/api/oidc/*`. They are never upgraded at runtime: without a recorded owner id, their owner is only known by a renameable login (see `isOidcOwner`).
 
 Signing key rotation:
 
@@ -74,14 +74,26 @@ Signing key rotation:
 
 ### Cloudflare Bindings
 
-| Binding              | Description                                      |
-| -------------------- | ------------------------------------------------ |
-| `KV`                 | Cloudflare KV namespace (consent, tokens, cache) |
-| `TOKEN_RATE_LIMITER` | Rate Limiting for /api/token (100 req/60s)       |
+| Binding              | Description                                     |
+| -------------------- | ----------------------------------------------- |
+| `DB`                 | Cloudflare D1 database (consent, tokens, cache) |
+| `TOKEN_RATE_LIMITER` | Rate Limiting for /api/token (100 req/60s)      |
+
+## Database (D1)
+
+Schema: `migrations/`. Shared helpers: `src/db.ts`. Add a new numbered migration for every schema change; never edit an applied one.
+
+- D1 has no TTL. Every read of a table with `expires_at` (Unix seconds) must filter on it; the daily cron (`scheduled` in `src/index.ts`) only cleans up.
+- Do not enable read replication or use the Sessions API: revocations must apply to the very next request.
+- `agents.agent_id` is unique. `oidc_consents` rows are deleted with their agent (foreign key cascade); `consents` rows are not.
+- `wrangler.jsonc` is parsed with `JSON.parse` by `scripts/configure-worker-assets.mjs`, so it must not contain comments.
 
 ## Development Commands
 
 ```bash
+# Create/update the local D1 database (once, and after adding a migration)
+cd apps/api && pnpm db:migrate:local
+
 # Run both API + frontend dev servers with one command (root)
 pnpm dev
 
@@ -127,10 +139,7 @@ Configuration is in `wrangler.jsonc`.
 
 ## Known Issues / TODOs
 
-- **KV listAgentTokens pagination** — `src/middleware/agent-auth.ts` `listAgentTokens()` does not handle `kv.list()` cursor-based pagination (KV returns at most 1000 keys per page). Add pagination loop.
 - **Agent token management** — Users can issue/revoke agent tokens from their dashboard (`HomePage.svelte`). Emergency CLI provisioning remains available via direct `node scripts/agent-token-manager.ts` invocation; the removed `pnpm run token` alias is intentionally not supported.
-- **`listConsents()` pagination** — `TokenService.listConsents()` in `token-service.ts` batches KV gets (50 at a time) for performance but still does not handle `kv.list()` cursor-based pagination. At most 1000 consent records returned per page.
-- **`github-app.ts` `resolveInstallationId`** — Does not cache installation IDs across requests. Each request to a different owner triggers a fresh GitHub API call. Consider adding KV-based caching with TTL.
 - **`api.ts`** — Empty legacy v1 API placeholder. Consider removing if not needed.
 
 Cloudflare `ratelimit` binding added (`TOKEN_RATE_LIMITER`, 100 req/60s per agent_id). 429 on overflow.

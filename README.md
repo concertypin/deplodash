@@ -10,7 +10,7 @@ Built with Hono on Cloudflare Workers.
 - **Agent token API** — AI agents request scoped installation tokens via `POST /api/token`
 - **Auto-repo-creation** — When an agent requests a token for a non-existent repo, deplodash creates it automatically
 - **Consent management** — Repository owners approve agent access via a web consent page
-- **Token caching** — Installation tokens are cached in KV to minimize GitHub API calls
+- **Token caching** — Installation tokens are cached in D1 to minimize GitHub API calls
 - **OAuth login** — PKCE-based GitHub OAuth for user authentication (consent page only)
 - **Scoped permissions** — `contents:read`, `contents:write`, `workflows:write`, `admin`
 - **Rate limiting** — Per-agent rate limiting via Cloudflare's native ratelimit binding (100 req/60s)
@@ -52,27 +52,27 @@ pnpm build   # → dist/
 sequenceDiagram
     participant Agent as AI Agent
     participant W as Deplodash (Worker)
-    participant KV as Cloudflare KV
+    participant DB as Cloudflare D1
     participant User as User
     participant GH as GitHub API
 
     Agent->>W: POST /api/token<br/>(Bearer token, repo, scopes)
-    W->>KV: Check consent
+    W->>DB: Check consent
     alt No consent
         W-->>Agent: 202 needs_consent + URL
         User->>W: GET /auth/consent (approves)
-        W->>KV: Store consent
+        W->>DB: Store consent
         Agent->>W: POST /api/token (retry)
     end
     W->>GH: Create repo (if missing)<br/>Request installation token
     GH-->>W: Installation Token
-    W->>KV: Cache token
+    W->>DB: Cache token
     W-->>Agent: 200 { token, expires_at }
     Agent->>GH: git push / API calls
 ```
 
 1. **Agent** sends `POST /api/token` with a pre-provisioned Bearer token, repo, and scope
-2. **Deplodash** checks consent in KV → if not yet approved, returns a consent URL
+2. **Deplodash** checks consent in D1 → if not yet approved, returns a consent URL
 3. **Agent** can optionally wait for consent using the Long Polling endpoint `QUERY /api/wait`
 4. **User** visits the consent URL, logs in via OAuth, and approves access
 5. **Agent** gets notified (or retries `POST /api/token`), gets a scoped GitHub Installation Token (repo is auto-created if missing)
@@ -131,7 +131,7 @@ Deplodash is an OIDC issuer, so agents can get Google Cloud credentials without 
      --member="principal://iam.googleapis.com/projects/<project-number>/locations/global/workloadIdentityPools/agents-pool/subject/agent:<uid>"
    ```
 
-3. The agent calls `POST /api/oidc/token` with the provider as `audience`. The first request returns a consent URL; approve it while signed in as the agent's owner (only the owner can). Approvals are listed under **Cloud Access (OIDC)** on the dashboard and can be revoked there. Revoking stops new identity tokens, after up to about a minute while other Cloudflare locations still serve the cached consent. Identity tokens already issued stay valid until they expire (10 minutes). How long credentials already exchanged from them last is up to Google ([token types](https://docs.cloud.google.com/docs/authentication/token-types)), so also remove the IAM binding when you need to cut access at once.
+3. The agent calls `POST /api/oidc/token` with the provider as `audience`. The first request returns a consent URL; approve it while signed in as the agent's owner (only the owner can). Approvals are listed under **Cloud Access (OIDC)** on the dashboard and can be revoked there. Revoking stops new identity tokens at once. Identity tokens already issued stay valid until they expire (10 minutes). How long credentials already exchanged from them last is up to Google ([token types](https://docs.cloud.google.com/docs/authentication/token-types)), so also remove the IAM binding when you need to cut access at once.
 
 4. The agent exchanges the ID token at `https://sts.googleapis.com/v1/token`. `/llms.txt` has the exact request.
 
@@ -176,9 +176,33 @@ pnpm exec wrangler secret put ENCRYPTION_SECRET
 pnpm exec wrangler secret put GITHUB_APP_ID
 pnpm exec wrangler secret put GITHUB_APP_PRIVATE_KEY
 
-# Update KV namespace ID in apps/api/wrangler.jsonc, then deploy
-pnpm deploy
+# Create the database (one-time) near your users, and put the printed ID in
+# apps/api/wrangler.jsonc (it ships with an all-zero placeholder)
+pnpm exec wrangler d1 create deplodash --location apac
+
+# Apply schema migrations, then deploy
+pnpm exec wrangler d1 migrations apply deplodash --remote
+pnpm run deploy
 ```
+
+Run these from `apps/api`. For local development, run `pnpm db:migrate:local` there once before `pnpm dev`.
+
+### Moving from KV
+
+Deployments from before D1 keep agent tokens and consents in a KV namespace. After creating the database and applying migrations, but before deploying:
+
+```sh
+# Dry run: shows what would be migrated or skipped, writes nothing
+node scripts/migrate-kv-to-d1.ts --namespace-id <old KV namespace ID>
+
+# Migrate, then deploy right away
+node scripts/migrate-kv-to-d1.ts --namespace-id <old KV namespace ID> --apply
+pnpm run deploy
+```
+
+- Do not issue, approve or revoke anything between `--apply` and the end of the deploy: those changes would only reach KV.
+- KV is left untouched, so you can roll back. Tokens and consents revoked after the move are still valid in KV; revoke them again if you do.
+- Delete the namespace once the new version has proven itself. It still contains live agent tokens.
 
 ## License
 

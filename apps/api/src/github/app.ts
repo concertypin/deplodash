@@ -14,6 +14,10 @@ import { z } from "zod";
 import { pemToCryptoKey } from "@/github/pem-utils";
 import { signJwt } from "@/github/jwt";
 import { permissionsFromScopes } from "@/github/scopes";
+import { nowSeconds } from "@/db";
+
+/** How long installation IDs and repository existence stay cached. */
+const CACHE_TTL_SECONDS = 7 * 86400;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -50,13 +54,43 @@ export class GitHubApp {
     private keyPromise: Promise<CryptoKey> | null = null;
     /** Cached installation ID per owner (in-memory, per-request). */
     private installationCache: Map<string, string> = new Map();
-    /** KV namespace for cross-isolate caching of installation IDs and repo existence. */
-    private readonly kv: KVNamespace | undefined;
+    /** D1 database for cross-isolate caching of installation IDs and repo existence. */
+    private readonly db: D1Database | undefined;
 
-    constructor(appId: string, privateKeyPem: string, kv?: KVNamespace) {
+    constructor(appId: string, privateKeyPem: string, db?: D1Database) {
         this.appId = appId;
         this.privateKeyPem = privateKeyPem;
-        this.kv = kv;
+        this.db = db;
+    }
+
+    /** Read the shared cache. A D1 failure counts as a miss. */
+    private async cacheGet(key: string): Promise<string | null> {
+        if (!this.db) return null;
+        try {
+            return await this.db
+                .prepare(
+                    "SELECT value FROM github_cache WHERE key = ? AND expires_at > ?"
+                )
+                .bind(key, nowSeconds())
+                .first<string>("value");
+        } catch {
+            return null;
+        }
+    }
+
+    /** Write the shared cache. A D1 failure is non-fatal. */
+    private async cachePut(key: string, value: string): Promise<void> {
+        if (!this.db) return;
+        try {
+            await this.db
+                .prepare(
+                    "INSERT OR REPLACE INTO github_cache (key, value, expires_at) VALUES (?, ?, ?)"
+                )
+                .bind(key, value, nowSeconds() + CACHE_TTL_SECONDS)
+                .run();
+        } catch {
+            // Only a cache: the next request asks GitHub again
+        }
     }
 
     /**
@@ -92,18 +126,12 @@ export class GitHubApp {
         const cached = this.installationCache.get(owner);
         if (cached) return cached;
 
-        // Check KV cache before hitting GitHub API
+        // Check the shared cache before hitting GitHub API
         const cacheKey = `installation_id::${owner}`;
-        if (this.kv) {
-            try {
-                const kvCached = await this.kv.get(cacheKey);
-                if (kvCached) {
-                    this.installationCache.set(owner, kvCached);
-                    return kvCached;
-                }
-            } catch {
-                // KV unavailable — proceed with GitHub API
-            }
+        const stored = await this.cacheGet(cacheKey);
+        if (stored) {
+            this.installationCache.set(owner, stored);
+            return stored;
         }
 
         const jwt = await this.getJwt();
@@ -153,16 +181,7 @@ export class GitHubApp {
         }
 
         this.installationCache.set(owner, installationId);
-        // Cache in KV for cross-isolate reuse (30 day TTL)
-        if (this.kv) {
-            try {
-                await this.kv.put(cacheKey, installationId, {
-                    expirationTtl: 86400 * 7,
-                });
-            } catch {
-                // KV write failure is non-fatal
-            }
-        }
+        await this.cachePut(cacheKey, installationId);
         return installationId;
     }
 
@@ -227,19 +246,11 @@ export class GitHubApp {
     /**
      * Check whether a repository exists via the GitHub API.
      * Returns `false` only on HTTP 404; throws on any other error.
-     * Successful lookups are cached in KV for 7 days.
+     * Successful lookups are cached for 7 days.
      */
     async repoExists(owner: string, repo: string): Promise<boolean> {
-        // Check KV cache first
         const cacheKey = `repo_exists::${owner}/${repo}`;
-        if (this.kv) {
-            try {
-                const exists = await this.kv.get(cacheKey);
-                if (exists === "1") return true;
-            } catch {
-                // KV unavailable — proceed with GitHub API
-            }
-        }
+        if ((await this.cacheGet(cacheKey)) === "1") return true;
 
         const installationId = await this.resolveInstallationId(owner);
         const adminToken = await this.getInstallationToken(
@@ -257,16 +268,7 @@ export class GitHubApp {
             }
         );
         if (checkRes.status === 200) {
-            // Cache existence in KV (7 day TTL)
-            if (this.kv) {
-                try {
-                    await this.kv.put(cacheKey, "1", {
-                        expirationTtl: 86400 * 7,
-                    });
-                } catch {
-                    // KV write failure is non-fatal
-                }
-            }
+            await this.cachePut(cacheKey, "1");
             return true;
         }
         if (checkRes.status !== 404) {
@@ -335,13 +337,7 @@ export class GitHubApp {
         }
 
         // Cache newly created repo (7 day TTL)
-        if (this.kv) {
-            try {
-                await this.kv.put(cacheKey, "1", { expirationTtl: 86400 * 7 });
-            } catch {
-                // KV write failure is non-fatal
-            }
-        }
+        await this.cachePut(cacheKey, "1");
         return true;
     }
 }

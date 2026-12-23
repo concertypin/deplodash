@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
 import { OidcConsentService } from "@/oidc/consent";
 import { parseAudience } from "@/oidc/audience";
-import { clearKV } from "@tests/helpers";
+import { revokeAgentToken } from "@/middleware/agent-auth";
+import { clearDb, insertAgent } from "@tests/helpers";
 
 const AUD_A = parseAudience(
     "https://iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/pool-a/providers/prov-a"
@@ -14,10 +15,18 @@ const UID_1 = "uid1uid1uid1uid1uid1u1";
 const UID_2 = "uid2uid2uid2uid2uid2u2";
 
 describe("OidcConsentService", () => {
-    const service = new OidcConsentService(env.KV);
+    const service = new OidcConsentService(env.DB);
 
     beforeEach(async () => {
-        await clearKV(env.KV);
+        await clearDb(env.DB);
+        // Consents reference an existing agent.
+        for (const [index, uid] of [UID_1, UID_2].entries()) {
+            await insertAgent(env.DB, {
+                token: `token-${index + 1}`,
+                agent_id: `agent-${index + 1}`,
+                uid,
+            });
+        }
     });
 
     it("has no consent until one is granted", async () => {
@@ -42,47 +51,7 @@ describe("OidcConsentService", () => {
         expect(await service.hasConsent(UID_1, AUD_B.audience)).toBe(false);
     });
 
-    it("rejects a record whose stored audience does not match the key", async () => {
-        await service.grant({
-            agentId: "agent-1",
-            agentUid: UID_1,
-            audience: AUD_A,
-            grantedBy: "owner",
-        });
-        // Tamper: overwrite AUD_A's record with one naming AUD_B. The key
-        // alone must not be trusted; the stored audience has to match.
-        const [key] = (await env.KV.list({ prefix: "oidc_consent:" })).keys;
-        await env.KV.put(
-            key!.name,
-            JSON.stringify({
-                agent_id: "agent-1",
-                agent_uid: UID_1,
-                audience: AUD_B.audience,
-                provider: "gcp",
-                granted_by: "owner",
-                granted_at: new Date().toISOString(),
-            })
-        );
-        expect(await service.hasConsent(UID_1, AUD_A.audience)).toBe(false);
-    });
-
-    it("ignores malformed records", async () => {
-        await service.grant({
-            agentId: "agent-1",
-            agentUid: UID_1,
-            audience: AUD_A,
-            grantedBy: "owner",
-        });
-        const [key] = (await env.KV.list({ prefix: "oidc_consent:" })).keys;
-        await env.KV.put(
-            key!.name,
-            JSON.stringify({ audience: AUD_A.audience })
-        );
-        expect(await service.hasConsent(UID_1, AUD_A.audience)).toBe(false);
-        expect(await service.listForAgent(UID_1)).toEqual([]);
-    });
-
-    it("lists, revokes one, and revokes all of an agent's consents", async () => {
+    it("lists and revokes consents, and deletes them with the agent", async () => {
         for (const audience of [AUD_A, AUD_B]) {
             await service.grant({
                 agentId: "agent-1",
@@ -113,9 +82,21 @@ describe("OidcConsentService", () => {
         expect(await service.hasConsent(UID_1, AUD_A.audience)).toBe(false);
         expect(await service.hasConsent(UID_1, AUD_B.audience)).toBe(true);
 
-        await service.revokeAll(UID_1);
+        await revokeAgentToken(env.DB, "token-1");
         expect(await service.listForAgent(UID_1)).toEqual([]);
         // Another agent's consent is untouched.
         expect(await service.hasConsent(UID_2, AUD_A.audience)).toBe(true);
+    });
+
+    it("cannot grant consent to an agent that was just revoked", async () => {
+        await revokeAgentToken(env.DB, "token-1");
+        await expect(
+            service.grant({
+                agentId: "agent-1",
+                agentUid: UID_1,
+                audience: AUD_A,
+                grantedBy: "owner",
+            })
+        ).rejects.toThrow(/FOREIGN KEY/);
     });
 });

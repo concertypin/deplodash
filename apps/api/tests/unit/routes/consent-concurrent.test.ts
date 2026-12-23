@@ -8,7 +8,7 @@ import { makeBaseEnv } from "@tests/helpers";
 
 const BASE_ENV: HonoEnv["Bindings"] = {
     ...makeBaseEnv(),
-    KV: env.KV,
+    DB: env.DB,
     GITHUB_TOKEN: "ghp_test_user_token",
 };
 

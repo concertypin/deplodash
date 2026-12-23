@@ -170,7 +170,7 @@ export const consentRouter = new Hono<HonoEnv>()
                 );
             }
 
-            const tokenService = new TokenService(c.env.KV);
+            const tokenService = new TokenService(c.env.DB);
             if (repo_mode === "create-if-missing") {
                 const [owner, name] = repo.split("/");
                 if (
@@ -244,7 +244,7 @@ export const consentRouter = new Hono<HonoEnv>()
                 return c.json({ error: "Rate limited. Try again later." }, 429);
             }
             const client = c.get("client")!;
-            const tokenService = new TokenService(c.env.KV);
+            const tokenService = new TokenService(c.env.DB);
             try {
                 const scopeList = scopes
                     .split(",")
@@ -298,7 +298,7 @@ export const consentRouter = new Hono<HonoEnv>()
 
             const agentUid = agent.info.uid!;
             try {
-                await new OidcConsentService(c.env.KV).grant({
+                await new OidcConsentService(c.env.DB).grant({
                     agentId: agent.info.agent_id,
                     agentUid,
                     audience,
@@ -320,7 +320,7 @@ export const consentRouter = new Hono<HonoEnv>()
             const guard = await guardOidcConsentRequest(c);
             if (guard instanceof Response) return guard;
             try {
-                await new OidcConsentService(c.env.KV).revoke(
+                await new OidcConsentService(c.env.DB).revoke(
                     guard.agent.info.uid!,
                     guard.audience.audience
                 );
@@ -336,8 +336,6 @@ export const consentRouter = new Hono<HonoEnv>()
         authGuard(),
         validator("query", oidcAgentQuerySchema),
         async (c) => {
-            // A direct uid lookup: the consent page must not depend on the
-            // eventually consistent, full-scan agent list.
             const owned = await resolveOwnedOidcAgent(
                 c,
                 c.req.valid("query").agent_uid
@@ -372,7 +370,7 @@ async function resolveOwnedOidcAgent(
             401
         );
     }
-    const agent = await findAgentByUid(c.env.KV, agentUid);
+    const agent = await findAgentByUid(c.env.DB, agentUid);
     if (!agent || !isOidcOwner(agent.info, user)) return c.json(NOT_OWNER, 403);
     return { agent, user };
 }

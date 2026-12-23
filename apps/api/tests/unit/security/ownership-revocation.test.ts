@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { env } from "cloudflare:workers";
+import { clearDb } from "@tests/helpers";
 import { TokenService } from "@/token/service";
 import { ConsentOwnershipError } from "@/errors";
 
@@ -7,9 +8,8 @@ describe("Consent Ownership — Cross-User Revocation Prevention", () => {
     let service: TokenService;
 
     beforeEach(async () => {
-        const { keys } = await env.KV.list();
-        await Promise.all(keys.map((k) => env.KV.delete(k.name)));
-        service = new TokenService(env.KV);
+        await clearDb(env.DB);
+        service = new TokenService(env.DB);
     });
 
     it("revokeConsent throws ConsentOwnershipError when caller does not match granted_by with mixed-case login", async () => {

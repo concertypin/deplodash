@@ -1,5 +1,5 @@
 /**
- * Agent Token Manager — CLI helper for managing deplodash agent tokens in KV.
+ * Agent Token Manager — CLI helper for managing deplodash agent tokens in D1.
  *
  * Usage:
  *   node scripts/agent-token-manager.ts list [--local]
@@ -10,13 +10,14 @@
  * above or the dashboard instead.
  *
  * Options:
- *   --local    Operate on local KV (for wrangler dev)
+ *   --local    Operate on the local D1 database (for wrangler dev)
  */
 
-import { spawn } from "child_process";
-import { randomBytes } from "crypto";
+import { randomBytes } from "node:crypto";
+import { DATABASE, runWrangler, sqlLiteral } from "./d1-cli.ts";
 
-interface TokenRecord {
+interface AgentRow {
+    token: string;
     agent_id: string;
     label: string;
     created_at: string;
@@ -24,9 +25,7 @@ interface TokenRecord {
 
 const cliArgs = process.argv.slice(2);
 const cliCmd = cliArgs[0];
-const isLocal = cliArgs.includes("--local");
-const localFlag = isLocal ? ["--local"] : ["--remote"];
-const binding = ["--binding", "KV"];
+const target = cliArgs.includes("--local") ? "--local" : "--remote";
 
 function help(): void {
     console.log(`
@@ -36,107 +35,63 @@ Usage:
   revoke <token>                    Revoke/delete a token
 
 Options:
-  --local    Operate on local KV (wrangler dev)
+  --local    Operate on the local D1 database (wrangler dev)
 `);
 }
 
-function tokenKey(token: string): string {
-    return `agent_tokens:${token}`;
-}
-
-async function runWrangler(
-    wrArgs: string[]
-): Promise<{ stdout: string; stderr: string }> {
-    return new Promise((resolve, reject) => {
-        const isWin = process.platform === "win32";
-        const cmd = isWin ? "cmd" : "pnpm";
-        const args = isWin
-            ? ["/d", "/s", "/c", "pnpm", "wrangler", "kv", "key", ...wrArgs]
-            : ["wrangler", "kv", "key", ...wrArgs];
-        const proc = spawn(cmd, args, {
-            stdio: ["ignore", "pipe", "pipe"],
-        });
-        let out = "";
-        let err = "";
-        proc.stdout.on("data", (d: Buffer) => (out += d.toString()));
-        proc.stderr.on("data", (d: Buffer) => (err += d.toString()));
-        proc.on("close", (code) => {
-            if (code === 0) resolve({ stdout: out, stderr: err });
-            else reject(new Error(err || `exit code ${code}`));
-        });
-        proc.on("error", reject);
-    });
+/** Run one statement and return its rows. */
+async function query<Row>(sql: string): Promise<Row[]> {
+    const out = await runWrangler([
+        "d1",
+        "execute",
+        DATABASE,
+        target,
+        "--json",
+        "--command",
+        sql,
+    ]);
+    const [result] = JSON.parse(out) as [{ results: Row[] }];
+    return result.results;
 }
 
 async function listTokens(): Promise<void> {
-    const result = await runWrangler([
-        "list",
-        ...binding,
-        "--prefix",
-        "agent_tokens:",
-        ...localFlag,
-    ]);
-    let entries: { name: string }[] = [];
-    try {
-        entries = JSON.parse(result.stdout.trim()) as { name: string }[];
-    } catch {
-        entries = result.stdout
-            .trim()
-            .split("\n")
-            .filter(Boolean)
-            .map((l) => {
-                try {
-                    return JSON.parse(l) as { name: string };
-                } catch {
-                    return null;
-                }
-            })
-            .filter((e): e is { name: string } => e !== null);
-    }
-    if (entries.length === 0) {
+    const rows = await query<AgentRow>(
+        "SELECT token, agent_id, label, created_at FROM agents ORDER BY created_at"
+    );
+    if (rows.length === 0) {
         console.log("No agent tokens found.");
         return;
     }
-
-    for (const entry of entries) {
-        const key = entry.name;
-        const token = key.replace("agent_tokens:", "");
-        try {
-            const getResult = await runWrangler([
-                "get",
-                ...binding,
-                key,
-                ...localFlag,
-            ]);
-            const val = JSON.parse(getResult.stdout.trim()) as TokenRecord;
-            console.log(
-                `  ${token.padEnd(36)}  agent_id=${val.agent_id}  label=${val.label || "-"}  created=${(val.created_at || "").slice(0, 10)}`
-            );
-        } catch {
-            console.log(`  ${token.padEnd(36)}  (failed to fetch value)`);
-        }
+    for (const row of rows) {
+        console.log(
+            `  ${row.token.padEnd(36)}  agent_id=${row.agent_id}  label=${row.label || "-"}  created=${row.created_at.slice(0, 10)}`
+        );
     }
 }
 
 async function createToken(agentId: string, label: string): Promise<void> {
     const token = randomBytes(24).toString("hex");
-    const value = JSON.stringify({
-        agent_id: agentId,
-        label: label || agentId,
-        created_at: new Date().toISOString(),
-    });
-    const key = tokenKey(token);
     console.log(`Registering token for agent "${agentId}"...`);
-    await runWrangler(["put", ...binding, key, value, ...localFlag]);
+    const values = [token, agentId, label, new Date().toISOString()];
+    const created = await query<{ agent_id: string }>(
+        `INSERT INTO agents (token, agent_id, label, created_at) ` +
+            `VALUES (${values.map(sqlLiteral).join(", ")}) ` +
+            `ON CONFLICT (agent_id) DO NOTHING RETURNING agent_id`
+    );
+    if (created.length === 0) {
+        throw new Error(`Agent ID "${agentId}" already exists`);
+    }
     console.log(`\n  Token: ${token}\n`);
     console.log(`  Authorization: Bearer ${token}`);
 }
 
 async function revokeToken(token: string): Promise<void> {
-    const key = tokenKey(token);
     console.log(`Revoking token ${token.slice(0, 16)}...`);
-    await runWrangler(["delete", ...binding, key, ...localFlag]);
-    console.log("Done.");
+    const deleted = await query<{ agent_id: string }>(
+        `DELETE FROM agents WHERE token = ${sqlLiteral(token)} RETURNING agent_id`
+    );
+    if (deleted.length === 0) throw new Error("No such token");
+    console.log(`Done. Revoked agent "${deleted[0]!.agent_id}".`);
 }
 
 async function main(): Promise<void> {

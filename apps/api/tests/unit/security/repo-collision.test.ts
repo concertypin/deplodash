@@ -1,14 +1,14 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { env } from "cloudflare:workers";
+import { clearDb } from "@tests/helpers";
 import { TokenService } from "@/token/service";
 
 describe("Repo Name Collision Safety in revokeAllConsentsForRepo", () => {
     let service: TokenService;
 
     beforeEach(async () => {
-        const { keys } = await env.KV.list();
-        await Promise.all(keys.map((k) => env.KV.delete(k.name)));
-        service = new TokenService(env.KV);
+        await clearDb(env.DB);
+        service = new TokenService(env.DB);
     });
 
     it("does not revoke consents for repo names sharing a prefix", async () => {

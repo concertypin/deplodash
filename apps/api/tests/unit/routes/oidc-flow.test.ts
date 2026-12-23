@@ -22,7 +22,12 @@ import {
     revokeAgentToken,
     verifyAgentToken,
 } from "@/middleware/agent-auth";
-import { clearKV, generateTestKeyPair, makeBaseEnv } from "@tests/helpers";
+import {
+    clearDb,
+    generateTestKeyPair,
+    makeBaseEnv,
+    insertAgent,
+} from "@tests/helpers";
 
 const ISSUER = "https://deplodash.euroka.moe";
 const AUDIENCE =
@@ -75,7 +80,7 @@ beforeAll(async () => {
 beforeEach(async () => {
     resetKeyCache();
     resetOidcSignerCache();
-    await clearKV(env.KV);
+    await clearDb(env.DB);
     currentUser = OWNER;
     vi.stubGlobal(
         "fetch",
@@ -99,7 +104,7 @@ afterEach(() => {
 
 function testEnv(overrides?: Parameters<typeof makeBaseEnv>[0]) {
     return makeBaseEnv({
-        KV: env.KV,
+        DB: env.DB,
         GITHUB_TOKEN: "ghp_test_user_token",
         OIDC_ISSUER: ISSUER,
         OIDC_SIGNING_KEY: signingKey,
@@ -113,7 +118,7 @@ async function createAgent(
 ): Promise<string> {
     const token = `tok_${agentId}_${randomBytes(12)}`;
     await registerAgentToken(
-        env.KV,
+        env.DB,
         token,
         agentId,
         undefined,
@@ -213,7 +218,7 @@ function postConsent(
 }
 
 async function uidOf(agentToken: string): Promise<string> {
-    const info = await verifyAgentToken(env.KV, agentToken);
+    const info = await verifyAgentToken(env.DB, agentToken);
     assert(info?.uid);
     return info.uid;
 }
@@ -341,20 +346,14 @@ describe("POST /api/oidc/token", () => {
     });
 
     it("rejects agents created before OIDC support and never rewrites them", async () => {
-        // Rewriting agent_tokens:* from a request could resurrect a token
-        // revoked at another location (KV caches reads for ~60 s), and a
-        // backfilled uid could differ per location. Legacy agents get 409.
+        // Their owner is only known by a renameable login. They get 409.
         const token = "legacy-token";
-        await env.KV.put(
-            `agent_tokens:${token}`,
-            JSON.stringify({
-                agent_id: "legacy",
-                label: "legacy",
-                created_at: "2026-01-01T00:00:00.000Z",
-                created_by: OWNER.login,
-            })
-        );
-        const before = await env.KV.get(`agent_tokens:${token}`);
+        await insertAgent(env.DB, {
+            token,
+            agent_id: "legacy",
+            created_by: OWNER.login,
+        });
+        const before = await verifyAgentToken(env.DB, token);
 
         const res = await requestToken(token);
         expect(res.status).toBe(409);
@@ -363,17 +362,16 @@ describe("POST /api/oidc/token", () => {
         );
         expect((await requestWait(token)).status).toBe(409);
 
-        expect(await env.KV.get(`agent_tokens:${token}`)).toBe(before);
-        expect((await env.KV.list({ prefix: "agent_uid:" })).keys).toEqual([]);
+        expect(await verifyAgentToken(env.DB, token)).toEqual(before);
     });
 
-    it("rejects a revoked agent token even if its consent records remain", async () => {
+    it("rejects a revoked agent token and its consent", async () => {
         const agent = await createAgent();
         await postConsent("/api/consent/oidc", {
             agent_uid: await uidOf(agent),
             audience: AUDIENCE,
         });
-        await revokeAgentToken(env.KV, agent);
+        await revokeAgentToken(env.DB, agent);
         expect((await requestToken(agent)).status).toBe(401);
     });
 
@@ -396,7 +394,7 @@ describe("POST /api/oidc/token", () => {
         const error = vi.spyOn(console, "error").mockImplementation(() => {});
         const agent = await createAgent();
         const uid = await uidOf(agent);
-        await new OidcConsentService(env.KV).grant({
+        await new OidcConsentService(env.DB).grant({
             agentId: "gcp-agent",
             agentUid: uid,
             audience: parseAudience(AUDIENCE)!,
@@ -423,7 +421,7 @@ describe("POST /api/oidc/token", () => {
         });
         expect((await requestToken(original)).status).toBe(200);
 
-        await revokeAgentToken(env.KV, original);
+        await revokeAgentToken(env.DB, original);
         const recreated = await createAgent("reused-name");
         const res = await requestToken(recreated);
         expect(res.status).toBe(202);
@@ -494,7 +492,7 @@ describe("POST /api/consent/oidc", () => {
 
     it("never rewrites the agent token record when consent is granted", async () => {
         const agent = await createAgent();
-        const before = await env.KV.get(`agent_tokens:${agent}`);
+        const before = await verifyAgentToken(env.DB, agent);
         expect(
             (
                 await postConsent("/api/consent/oidc", {
@@ -504,7 +502,7 @@ describe("POST /api/consent/oidc", () => {
             ).status
         ).toBe(200);
         expect((await requestToken(agent)).status).toBe(200);
-        expect(await env.KV.get(`agent_tokens:${agent}`)).toBe(before);
+        expect(await verifyAgentToken(env.DB, agent)).toEqual(before);
     });
 
     it("revoking consent makes the agent ask again", async () => {
@@ -627,22 +625,18 @@ describe("user routes", () => {
                 info: z.object({ oidc_subject: z.string() }),
             })
             .parse(await res.json());
-        const info = await verifyAgentToken(env.KV, body.token);
+        const info = await verifyAgentToken(env.DB, body.token);
         expect(info?.created_by_id).toBe(OWNER.id);
         expect(body.info.oidc_subject).toBe(`agent:${info?.uid}`);
     });
 
     it("lists agents created before OIDC support without a subject", async () => {
-        await env.KV.put(
-            "agent_tokens:legacy-list",
-            JSON.stringify({
-                agent_id: "legacy-list",
-                label: "legacy-list",
-                created_at: "2026-01-01T00:00:00.000Z",
-                created_by: OWNER.login,
-            })
-        );
-        const before = await env.KV.get("agent_tokens:legacy-list");
+        await insertAgent(env.DB, {
+            token: "legacy-list",
+            agent_id: "legacy-list",
+            created_by: OWNER.login,
+        });
+        const before = await verifyAgentToken(env.DB, "legacy-list");
         const res = await getJson("http://localhost/api/user/agent/list");
         const { tokens } = z
             .object({
@@ -651,23 +645,22 @@ describe("user routes", () => {
             .parse(await res.json());
         expect(tokens).toHaveLength(1);
         expect(tokens[0]).not.toHaveProperty("oidc_subject");
-        expect(await env.KV.get("agent_tokens:legacy-list")).toBe(before);
+        expect(await verifyAgentToken(env.DB, "legacy-list")).toEqual(before);
     });
 
     it("lists only the user's own agents' OIDC consents", async () => {
-        // Same agent_id on purpose: only ownership may separate them.
-        const mine = await createAgent("shared-name");
+        const mine = await createAgent("mine");
         const mineUid = await uidOf(mine);
         await postConsent("/api/consent/oidc", {
             agent_uid: mineUid,
             audience: AUDIENCE,
         });
-        const theirs = await createAgent("shared-name", {
+        const theirs = await createAgent("theirs", {
             login: "someone-else",
             id: 5,
         });
-        await new OidcConsentService(env.KV).grant({
-            agentId: "shared-name",
+        await new OidcConsentService(env.DB).grant({
+            agentId: "theirs",
             agentUid: await uidOf(theirs),
             audience: parseAudience(AUDIENCE)!,
             grantedBy: "someone-else",
@@ -687,7 +680,7 @@ describe("user routes", () => {
             .parse(await res.json());
         expect(consents).toEqual([
             expect.objectContaining({
-                agent_id: "shared-name",
+                agent_id: "mine",
                 agent_uid: mineUid,
                 audience: AUDIENCE,
             }),
@@ -708,20 +701,19 @@ describe("user routes", () => {
                 })
             ).status
         ).toBe(200);
-        const leftover = await env.KV.list({ prefix: `oidc_consent:${uid}:` });
-        expect(leftover.keys).toEqual([]);
+        expect(await new OidcConsentService(env.DB).listForAgent(uid)).toEqual(
+            []
+        );
     });
 });
 
-describe("agents with the same agent_id owned by different users", () => {
+describe("agents owned by different users", () => {
     const USER_1 = { login: "user-1", id: 1001 };
     const USER_2 = { login: "user-2", id: 1002 };
 
     it("keeps consent, subject and approval rights separate per agent", async () => {
-        // The dashboard rejects duplicate agent_ids, but the CLI and records
-        // from before that check can still produce them.
-        const agent1 = await createAgent("asdf", USER_1);
-        const agent2 = await createAgent("asdf", USER_2);
+        const agent1 = await createAgent("asdf-1", USER_1);
+        const agent2 = await createAgent("asdf-2", USER_2);
         const uid1 = await uidOf(agent1);
         const uid2 = await uidOf(agent2);
         expect(uid1).not.toBe(uid2);
@@ -735,7 +727,7 @@ describe("agents with the same agent_id owned by different users", () => {
                 })
             ).status
         ).toBe(200);
-        // User 1 cannot approve user 2's "asdf", even with the same name.
+        // User 1 cannot approve user 2's agent.
         expect(
             (
                 await postConsent("/api/consent/oidc", {
@@ -753,9 +745,9 @@ describe("agents with the same agent_id owned by different users", () => {
         );
     });
 
-    it("rate-limits each agent separately, not by agent_id", async () => {
-        const agent1 = await createAgent("asdf", USER_1);
-        const agent2 = await createAgent("asdf", USER_2);
+    it("rate-limits each agent separately, by uid", async () => {
+        const agent1 = await createAgent("asdf-1", USER_1);
+        const agent2 = await createAgent("asdf-2", USER_2);
         const { keys, limiter } = recordingLimiter(true);
         const environment = testEnv({ TOKEN_RATE_LIMITER: limiter });
         await requestToken(agent1, AUDIENCE, environment);
@@ -767,8 +759,8 @@ describe("agents with the same agent_id owned by different users", () => {
     });
 
     it("lists only the signed-in user's own agent on the dashboard", async () => {
-        await createAgent("asdf", USER_1);
-        const agent2 = await createAgent("asdf", USER_2);
+        await createAgent("asdf-1", USER_1);
+        const agent2 = await createAgent("asdf-2", USER_2);
         currentUser = USER_2;
         const res = await getJson("http://localhost/api/user/agent/list");
         const { tokens } = z
@@ -790,7 +782,7 @@ describe("agent ownership", () => {
             audience: AUDIENCE,
         });
         expect(res.status).toBe(403);
-        expect((await verifyAgentToken(env.KV, agent))?.created_by_id).toBe(
+        expect((await verifyAgentToken(env.DB, agent))?.created_by_id).toBe(
             OWNER.id
         );
     });
@@ -813,12 +805,9 @@ describe("agent ownership", () => {
         // an old CLI) is not trusted for OIDC: a freed login can be
         // re-registered by someone else.
         const agent = await createAgent("login-only", null);
-        const info = await verifyAgentToken(env.KV, agent);
-        assert(info);
-        await env.KV.put(
-            `agent_tokens:${agent}`,
-            JSON.stringify({ ...info, created_by: OWNER.login })
-        );
+        await env.DB.prepare("UPDATE agents SET created_by = ? WHERE token = ?")
+            .bind(OWNER.login, agent)
+            .run();
         expect(
             (
                 await postConsent("/api/consent/oidc", {
@@ -828,7 +817,7 @@ describe("agent ownership", () => {
             ).status
         ).toBe(403);
         expect(
-            (await verifyAgentToken(env.KV, agent))?.created_by_id
+            (await verifyAgentToken(env.DB, agent))?.created_by_id
         ).toBeUndefined();
     });
 
@@ -865,7 +854,7 @@ describe("agent ownership", () => {
             { token: agent }
         );
         expect(revoke.status).toBe(403);
-        expect(await verifyAgentToken(env.KV, agent)).not.toBeNull();
+        expect(await verifyAgentToken(env.DB, agent)).not.toBeNull();
     });
 
     it("returns 401 without a session", async () => {
@@ -876,9 +865,11 @@ describe("agent ownership", () => {
             { environment: testEnv({ GITHUB_TOKEN: "" }) }
         );
         expect(res.status).toBe(401);
-        expect(await env.KV.list({ prefix: "oidc_consent:" })).toMatchObject({
-            keys: [],
-        });
+        expect(
+            await new OidcConsentService(env.DB).listForAgent(
+                await uidOf(agent)
+            )
+        ).toEqual([]);
     });
 
     it("returns 401 when the GitHub identity cannot be verified", async () => {
@@ -962,30 +953,15 @@ describe("agent ownership", () => {
 });
 
 describe("agent uid records", () => {
-    it("ignores a uid index that outlived its token", async () => {
+    it("finds an agent by uid until its token is revoked", async () => {
         const agent = await createAgent();
         const uid = await uidOf(agent);
-        // e.g. revoked through the CLI, which only deletes agent_tokens:*
-        await revokeAgentToken(env.KV, agent);
-        expect(await env.KV.get(`agent_uid:${uid}`)).toBe(agent);
-        expect(await findAgentByUid(env.KV, uid)).toBeNull();
-    });
-
-    it("ignores a uid index pointing at a record with another uid", async () => {
-        const agent = await createAgent();
-        await env.KV.put("agent_uid:zzzzzzzzzzzzzzzzzzzzzz", agent);
-        expect(
-            await findAgentByUid(env.KV, "zzzzzzzzzzzzzzzzzzzzzz")
-        ).toBeNull();
-    });
-
-    it("removes the uid index when the owner revokes the agent", async () => {
-        const agent = await createAgent();
-        const uid = await uidOf(agent);
-        await postJson("http://localhost/api/user/agent/revoke", {
+        expect(await findAgentByUid(env.DB, uid)).toMatchObject({
             token: agent,
+            info: { uid },
         });
-        expect(await env.KV.get(`agent_uid:${uid}`)).toBeNull();
+        await revokeAgentToken(env.DB, agent);
+        expect(await findAgentByUid(env.DB, uid)).toBeNull();
     });
 });
 

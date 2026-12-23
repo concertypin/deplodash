@@ -9,9 +9,10 @@ import {
     vi,
 } from "vitest";
 import { testClient } from "hono/testing";
-import app from "@/index";
+import app, { type AppType } from "@/index";
 import type { HonoEnv } from "@/types";
 import { env } from "cloudflare:workers";
+import { clearDb } from "@tests/helpers";
 import { TokenService } from "@/token-service";
 import { registerAgentToken } from "@/middleware/agent-auth";
 import { resetKeyCache } from "@/crypto";
@@ -29,7 +30,7 @@ const BASE_ENV: HonoEnv["Bindings"] = {
     GITHUB_CLIENT_ID: "test-client",
     GITHUB_CLIENT_SECRET: "test-secret",
     CALLBACK_URL: "http://localhost:5178/callback",
-    KV: env.KV,
+    DB: env.DB,
     GITHUB_APP_ID: "123456",
     GITHUB_APP_PRIVATE_KEY:
         "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----",
@@ -47,8 +48,7 @@ function jsonResponse(data: unknown, status = 200): Response {
 }
 
 async function clearKv(): Promise<void> {
-    const { keys } = await env.KV.list();
-    await Promise.all(keys.map((key) => env.KV.delete(key.name)));
+    await clearDb(env.DB);
 }
 
 function makeEnv(): HonoEnv["Bindings"] {
@@ -59,7 +59,7 @@ function makeEnv(): HonoEnv["Bindings"] {
 }
 
 function makeClient() {
-    return testClient(app, makeEnv());
+    return testClient<AppType>(app, makeEnv());
 }
 
 beforeAll(async () => {
@@ -95,13 +95,13 @@ describe("API token E2E flow", () => {
         const client = makeClient();
 
         await registerAgentToken(
-            env.KV,
+            env.DB,
             "agent-token-e2e",
             "agent-1",
             "E2E Agent"
         );
 
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         await tokenService.recordConsent("agent-1", "owner/repo", [
             "contents:read",
         ]);
@@ -163,13 +163,13 @@ describe("API token E2E flow", () => {
         const client = makeClient();
 
         await registerAgentToken(
-            env.KV,
+            env.DB,
             "agent-token-create",
             "agent-2",
             "Create Agent"
         );
 
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         await tokenService.recordConsent(
             "agent-2",
             "neworg/new-repo",

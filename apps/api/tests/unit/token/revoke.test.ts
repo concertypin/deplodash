@@ -1,15 +1,15 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { FakeKV } from "@tests/helpers";
+import { env } from "cloudflare:workers";
+import { clearDb } from "@tests/helpers";
 import { TokenService } from "@/token/service";
 import { ConsentOwnershipError } from "@/errors";
 
 describe("TokenService — revoke", () => {
-    let kv: FakeKV;
     let service: TokenService;
 
-    beforeEach(() => {
-        kv = new FakeKV();
-        service = new TokenService(kv as unknown as KVNamespace);
+    beforeEach(async () => {
+        await clearDb(env.DB);
+        service = new TokenService(env.DB);
     });
 
     describe("revokeAllConsentsForRepo", () => {

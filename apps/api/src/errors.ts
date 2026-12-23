@@ -16,3 +16,13 @@ export class ConsentOwnershipError extends Error {
         this.name = "ConsentOwnershipError";
     }
 }
+
+/**
+ * Thrown when registering an agent under an `agent_id` that is already taken.
+ */
+export class DuplicateAgentIdError extends Error {
+    constructor(msg?: string) {
+        super(msg ?? "Agent ID already exists");
+        this.name = "DuplicateAgentIdError";
+    }
+}

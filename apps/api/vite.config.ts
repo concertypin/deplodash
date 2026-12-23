@@ -1,5 +1,8 @@
 /// <reference types="vitest/config" />
-import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
+import {
+    cloudflareTest,
+    readD1Migrations,
+} from "@cloudflare/vitest-pool-workers";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { type UserConfig, defineConfig } from "vite";
 import { fileURLToPath } from "node:url";
@@ -38,6 +41,7 @@ const testConfig: Config["test"] = {
     exclude: ignoredDir,
     globals: true,
     include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
+    setupFiles: ["./tests/setup.ts"],
     silent: "passed-only",
     env: { VITEST: "true" },
 };
@@ -57,7 +61,17 @@ const buildConfig: Config["build"] = {
 
 export default defineConfig(() => {
     const cloudflarePlugin = isVitest
-        ? cloudflareTest({ wrangler: { configPath: "./wrangler.jsonc" } })
+        ? cloudflareTest(async () => ({
+              wrangler: { configPath: "./wrangler.jsonc" },
+              miniflare: {
+                  bindings: {
+                      // Applied to env.DB by tests/setup.ts
+                      TEST_MIGRATIONS: await readD1Migrations(
+                          fileURLToPath(new URL("migrations", import.meta.url))
+                      ),
+                  },
+              },
+          }))
         : cloudflare();
     return {
         plugins: [cloudflarePlugin],
