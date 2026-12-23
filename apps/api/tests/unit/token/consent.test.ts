@@ -183,24 +183,34 @@ describe("TokenService — consent", () => {
         expect(new Set(keys).size).toBe(keys.length);
     });
 
-    it("uses the newest granted_at when consent records overlap a scope", async () => {
-        const insert = (hash: string, grantedAt: string, mode: string) =>
-            env.DB.prepare(
-                `INSERT INTO consents
+    it.each([
+        ["aaa", "zzz"],
+        ["zzz", "aaa"],
+    ])(
+        "uses the newest granted_at when consent records overlap a scope (%s, %s)",
+        async (older, newer) => {
+            const insert = (hash: string, grantedAt: string, mode: string) =>
+                env.DB.prepare(
+                    `INSERT INTO consents
                     (agent_id, repo_key, scopes_hash, repo, scopes, granted_at, repo_mode, expires_at)
                  VALUES ('test-agent', 'owner/repo', ?, 'owner/repo', 'contents:read', ?, ?, ?)`
-            )
-                .bind(hash, grantedAt, mode, nowSeconds() + 60)
-                .run();
-        await insert("aaa", "2026-02-01T00:00:00.000Z", "create-if-missing");
-        await insert("zzz", "2026-03-01T00:00:00.000Z", "existing-only");
+                )
+                    .bind(hash, grantedAt, mode, nowSeconds() + 60)
+                    .run();
+            await insert(
+                older,
+                "2026-02-01T00:00:00.000Z",
+                "create-if-missing"
+            );
+            await insert(newer, "2026-03-01T00:00:00.000Z", "existing-only");
 
-        const mode = await service.getConsentRepositoryMode(
-            "test-agent",
-            "owner/repo",
-            ["contents:read"]
-        );
+            const mode = await service.getConsentRepositoryMode(
+                "test-agent",
+                "owner/repo",
+                ["contents:read"]
+            );
 
-        expect(mode).toBe("existing-only");
-    });
+            expect(mode).toBe("existing-only");
+        }
+    );
 });

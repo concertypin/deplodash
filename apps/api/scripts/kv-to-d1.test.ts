@@ -140,6 +140,10 @@ void test("migrates agents, consents and OIDC consents into the schema", () => {
             expires_at: NOW + 100,
         }
     );
+    assert.deepEqual(
+        { ...db.prepare("SELECT * FROM oidc_consents").get() },
+        oidcConsent(UID).value
+    );
     db.exec("DELETE FROM agents");
     assert.equal(db.prepare("SELECT 1 FROM oidc_consents").get(), undefined);
     assert.equal(db.prepare("SELECT 1 FROM consents").get(), undefined);
@@ -162,6 +166,54 @@ void test("keeps the newest consent when casings collide, in either order", () =
         );
         assert.equal(result.notes.length, 1);
     }
+});
+
+void test("keeps consents that differ in agent, repository or scopes", () => {
+    const db = load([
+        agent("t1", "a"),
+        agent("t2", "b"),
+        consent("a:o/r:h1", { requested_scopes: "contents:read,issues:write" }),
+        consent("a:o/r:h2"),
+        consent("a:o/other:h1"),
+        consent("b:o/r:h1"),
+    ]);
+    assert.deepEqual(
+        db
+            .prepare(
+                "SELECT agent_id || ':' || repo_key || ':' || scopes_hash AS k FROM consents ORDER BY k"
+            )
+            .all()
+            .map((row) => row.k),
+        ["a:o/other:h1", "a:o/r:h1", "a:o/r:h2", "b:o/r:h1"]
+    );
+    assert.deepEqual(
+        db
+            .prepare(
+                "SELECT requested_scopes AS r FROM consents WHERE requested_scopes IS NOT NULL"
+            )
+            .all()
+            .map((row) => row.r),
+        ["contents:read,issues:write"]
+    );
+});
+
+void test("skips OIDC consents stored under another agent's key", () => {
+    const entry = oidcConsent(UID);
+    const result = convert(
+        [
+            agent("t", "a", { uid: UID }),
+            { ...entry, name: "oidc_consent:other-uid:abc" },
+        ],
+        NOW
+    );
+    assert.deepEqual(result.oidcConsents, []);
+    assert.equal(result.skipped.length, 1);
+});
+
+void test("skips agents whose uid could not be an OIDC subject", () => {
+    const result = convert([agent("t", "a", { uid: "too-short" })], NOW);
+    assert.deepEqual(result.agents, []);
+    assert.equal(result.skipped.length, 1);
 });
 
 void test("skips malformed, unowned and expired records", () => {

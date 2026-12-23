@@ -51,6 +51,20 @@ describe("OidcConsentService", () => {
         expect(await service.hasConsent(UID_1, AUD_B.audience)).toBe(false);
     });
 
+    it("can be granted again", async () => {
+        for (const grantedBy of ["owner", "renamed-owner"]) {
+            await service.grant({
+                agentId: "agent-1",
+                agentUid: UID_1,
+                audience: AUD_A,
+                grantedBy,
+            });
+        }
+        expect(await listOidcConsents(UID_1)).toMatchObject([
+            { granted_by: "renamed-owner" },
+        ]);
+    });
+
     it("lists and revokes consents, and deletes them with the agent", async () => {
         for (const audience of [AUD_A, AUD_B]) {
             await service.grant({

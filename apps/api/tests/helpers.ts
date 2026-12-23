@@ -150,12 +150,9 @@ export function countRoundTrips(db: D1Database): {
                     );
                 };
             }
-            const value: unknown = Reflect.get(target, key);
-            if (typeof value !== "function") return value;
-            return (...args: unknown[]): unknown => {
-                count++;
-                return Reflect.apply(value, target, args);
-            };
+            // Queries of a session would go uncounted, and src/db.ts rules
+            // sessions out anyway.
+            throw new Error(`countRoundTrips does not support ${String(key)}`);
         },
     });
     return { db: counted, count: () => count };

@@ -92,7 +92,7 @@ describe("round trips do not grow with the data (no N+1)", () => {
     ])("GET %s", async (path, key) => {
         for (const [from, to] of [
             [1, 1],
-            [2, 20],
+            [2, 120], // more than a chunk or two would hold
         ] as const) {
             await addAgents(from, to);
             const res = await request(path);
@@ -151,7 +151,7 @@ describe("granting several scopes", () => {
 describe("listing only the caller's agents", () => {
     // Every combination of recorded id and login, relative to USER.
     const agents = [undefined, USER.id, 2].flatMap((id) =>
-        [undefined, USER.login, "someone-else"].map((login, i) => ({
+        [undefined, USER.login, "ME", "someone-else"].map((login, i) => ({
             token: `t-${id}-${i}`,
             agent_id: `a-${id}-${i}`,
             uid: `u-${id}-${i}`,
@@ -176,7 +176,13 @@ describe("listing only the caller's agents", () => {
     it("covers owned and foreign agents", () => {
         // Any login with the caller's id, or the caller's login without an id.
         // Never the caller's login with someone else's id: logins are reused.
-        expect(owned).toEqual(["a-1-0", "a-1-1", "a-1-2", "a-undefined-1"]);
+        expect(owned).toEqual([
+            "a-1-0",
+            "a-1-1",
+            "a-1-2",
+            "a-1-3",
+            "a-undefined-1",
+        ]);
     });
 
     it.each([
