@@ -26,6 +26,10 @@ repository, deplodash creates it automatically.
     - **`App.svelte`** — Simple rune-based SPA router for `/` and `/auth/consent`
 - **`tests/`** — Vitest test suite (90%+ coverage)
 
+## Threat Model
+
+The threat model is in `.security-scan/worker_threat_model.md` (repository root). Read it before any security review or security-relevant change, and rate findings against its attacker profiles and security properties. It dates from 2026-06, so check routes and storage against the current code. Accepted design decisions are in `SECURITY_NOTE.md`.
+
 ## Environment Variables
 
 Set in `.dev.vars` for local dev, or via `wrangler secret put` / Cloudflare dashboard for production:
