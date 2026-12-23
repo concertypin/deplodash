@@ -38,7 +38,7 @@
         {
             "binding": "DB",
             "database_name": "deplodash",
-            "database_id": "00000000-0000-0000-0000-000000000000",
+            "database_id": "41a17913-9cfd-466a-abdb-f18233a5283b",
             "migrations_dir": "migrations"
         }
     ],

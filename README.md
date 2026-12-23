@@ -176,8 +176,8 @@ pnpm exec wrangler secret put ENCRYPTION_SECRET
 pnpm exec wrangler secret put GITHUB_APP_ID
 pnpm exec wrangler secret put GITHUB_APP_PRIVATE_KEY
 
-# Create the database (one-time) near your users, and put the printed ID in
-# apps/api/wrangler.jsonc (it ships with an all-zero placeholder)
+# Self-hosting: create your own database (one-time) near your users, and
+# replace database_id in apps/api/wrangler.jsonc with the printed ID
 pnpm exec wrangler d1 create deplodash --location apac
 
 # Apply schema migrations, then deploy
