@@ -6,7 +6,9 @@
  * (configured via wrangler.jsonc, migrated by tests/setup.ts).
  */
 
+import { env } from "cloudflare:workers";
 import { assert, expect, vi } from "vitest";
+import type { OidcConsentRecord } from "@/oidc/consent";
 import type { HonoEnv } from "@/types";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -157,6 +159,18 @@ export function countRoundTrips(db: D1Database): {
         },
     });
     return { db: counted, count: () => count };
+}
+
+/** The stored OIDC consents of an agent, whoever owns it. */
+export async function listOidcConsents(
+    agentUid: string
+): Promise<OidcConsentRecord[]> {
+    const { results } = await env.DB.prepare(
+        "SELECT * FROM oidc_consents WHERE agent_uid = ?"
+    )
+        .bind(agentUid)
+        .all<OidcConsentRecord>();
+    return results;
 }
 
 /** Register bare agents, which consents and cached tokens must reference. */

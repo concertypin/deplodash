@@ -198,10 +198,14 @@ node scripts/migrate-kv-to-d1.ts --namespace-id <old KV namespace ID>
 # Migrate, then deploy right away
 node scripts/migrate-kv-to-d1.ts --namespace-id <old KV namespace ID> --apply
 pnpm run deploy
+
+# Lists what was revoked in KV between --apply and the end of the deploy
+node scripts/migrate-kv-to-d1.ts --namespace-id <old KV namespace ID> --verify
 ```
 
-- Do not issue, approve or revoke anything between `--apply` and the end of the deploy: those changes would only reach KV.
-- KV is left untouched, so you can roll back. Tokens and consents revoked after the move are still valid in KV; revoke them again if you do.
+- Do not issue, approve or revoke anything between `--apply` and the end of the deploy: those changes would only reach KV. Other users still can, so run `--verify` afterwards and revoke what it lists.
+- Consents older than the current agent of that name are skipped, as they may have been granted to someone else's agent. After replacing a token under the same ID, its owner has to approve again.
+- KV is left untouched, so you can roll back, losing what was created or approved since. Tokens and consents revoked after the move are still valid in KV; revoke them again if you do.
 - Delete the namespace once the new version has proven itself. It still contains live agent tokens.
 
 ## License

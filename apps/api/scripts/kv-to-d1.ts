@@ -119,7 +119,9 @@ function convertConsents(
     now: number,
     result: Conversion
 ): void {
-    const agentIds = new Set(result.agents.map((agent) => agent.agent_id));
+    const createdAt = new Map(
+        result.agents.map((agent) => [agent.agent_id, String(agent.created_at)])
+    );
     const byKey = new Map<string, Row>();
     for (const { name, value, expiration } of entries) {
         // The repository and the hash never contain ":", an agent_id may.
@@ -141,8 +143,15 @@ function convertConsents(
             continue;
         }
         // KV kept consents after a revocation, for the next agent of that name.
-        if (!agentIds.has(agentId)) {
+        const agentCreatedAt = createdAt.get(agentId);
+        if (agentCreatedAt === undefined) {
             result.skipped.push(`consent of a revoked agent: ${name}`);
+            continue;
+        }
+        if (parsed.data.granted_at < agentCreatedAt) {
+            result.skipped.push(
+                `consent older than the agent (granted to an earlier one of that name): ${name}`
+            );
             continue;
         }
         if (expiration === undefined) {
@@ -211,10 +220,17 @@ export function convert(entries: KvEntry[], now: number): Conversion {
 }
 
 function insert(table: string, row: Row): string {
-    return (
-        `INSERT INTO ${table} (${Object.keys(row).join(", ")}) ` +
-        `VALUES (${Object.values(row).map(sqlLiteral).join(", ")});`
-    );
+    try {
+        return (
+            `INSERT INTO ${table} (${Object.keys(row).join(", ")}) ` +
+            `VALUES (${Object.values(row).map(sqlLiteral).join(", ")});`
+        );
+    } catch (cause: unknown) {
+        throw new Error(
+            `Cannot store a row of ${table} with agent_id ${JSON.stringify(row.agent_id)}: ${String(cause)}`,
+            { cause }
+        );
+    }
 }
 
 /** INSERT statements for every row; agents first, consents reference them. */

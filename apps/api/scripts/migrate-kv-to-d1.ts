@@ -4,6 +4,7 @@
  * Usage (from apps/api, after `wrangler d1 migrations apply`):
  *   node scripts/migrate-kv-to-d1.ts --namespace-id <id> [--local]           # dry run
  *   node scripts/migrate-kv-to-d1.ts --namespace-id <id> [--local] --apply
+ *   node scripts/migrate-kv-to-d1.ts --namespace-id <id> [--local] --verify  # after the deploy
  *
  * KV is only ever read. D1 is only written with --apply, and only while it is
  * empty: a second run could bring back tokens revoked since the first one.
@@ -20,6 +21,7 @@ import { convert, PREFIXES, toSql, type KvEntry } from "./kv-to-d1.ts";
 const args = process.argv.slice(2);
 const target = args.includes("--local") ? "--local" : "--remote";
 const apply = args.includes("--apply");
+const verify = args.includes("--verify");
 const idIndex = args.indexOf("--namespace-id");
 const namespaceId = idIndex === -1 ? undefined : args[idIndex + 1];
 
@@ -37,7 +39,7 @@ function parseJsonOutput(out: string, open: "[" | "{"): unknown {
 
 async function readKv(namespace: string): Promise<KvEntry[]> {
     const entries: KvEntry[] = [];
-    let missing = 0;
+    const missing: string[] = [];
     for (const prefix of PREFIXES) {
         const keys = parseJsonOutput(
             await runWrangler([
@@ -74,18 +76,24 @@ async function readKv(namespace: string): Promise<KvEntry[]> {
             for (const { name, expiration } of batch) {
                 const raw = unwrap(values[name]);
                 if (raw === null || raw === undefined) {
-                    missing++;
+                    missing.push(
+                        // The rest of an agent_tokens key is the token.
+                        name.startsWith("agent_tokens:")
+                            ? `${name.slice(0, "agent_tokens:".length + 6)}…`
+                            : name
+                    );
                     continue;
                 }
                 entries.push({ name, expiration, value: parseValue(raw) });
             }
         }
     }
-    if (missing > 0) {
-        console.warn(
-            `warning: ${missing} listed key(s) had no value. Expected only for ` +
-                "keys deleted or expired in the last minute."
-        );
+    if (missing.length > 0) {
+        const message =
+            `${missing.length} listed key(s) had no value. Expected only for keys ` +
+            `deleted or expired in the last minute:\n${missing.join("\n")}`;
+        if (apply) throw new Error(`${message}\nWait a minute and run again.`);
+        console.warn(`warning: ${message}`);
     }
     return entries;
 }
@@ -106,11 +114,7 @@ function parseValue(raw: unknown): unknown {
     }
 }
 
-async function countRows(): Promise<Record<string, number>> {
-    const sql = TABLES.map(
-        (table) =>
-            `SELECT ${sqlLiteral(table)} AS name, count(*) AS n FROM ${table}`
-    ).join(" UNION ALL ");
+async function queryD1<Row>(sql: string): Promise<Row[]> {
     const out = await runWrangler([
         "d1",
         "execute",
@@ -120,13 +124,71 @@ async function countRows(): Promise<Record<string, number>> {
         "--command",
         sql,
     ]);
-    const [{ results }] = JSON.parse(out) as [
-        { results: Array<{ name: string; n: number }> },
-    ];
+    const [{ results }] = JSON.parse(out) as [{ results: Row[] }];
+    return results;
+}
+
+async function countRows(): Promise<Record<string, number>> {
+    const sql = TABLES.map(
+        (table) =>
+            `SELECT ${sqlLiteral(table)} AS name, count(*) AS n FROM ${table}`
+    ).join(" UNION ALL ");
+    const results = await queryD1<{ name: string; n: number }>(sql);
     return Object.fromEntries(results.map(({ name, n }) => [name, n]));
 }
 
+/**
+ * List what D1 has and KV has not. Anyone may revoke on the old version until
+ * the new one is live, and D1 would keep accepting what they revoked.
+ */
+async function reportRevoked(namespace: string): Promise<void> {
+    const now = Math.floor(Date.now() / 1000);
+    const kv = convert(await readKv(namespace), now);
+    const [agents, consents, oidcConsents] = [
+        await queryD1<Record<string, string>>(
+            "SELECT token, agent_id, created_at FROM agents"
+        ),
+        await queryD1<Record<string, string>>(
+            `SELECT agent_id, repo_key, scopes_hash, scopes, granted_at FROM consents WHERE expires_at > ${now}`
+        ),
+        await queryD1<Record<string, string>>(
+            "SELECT agent_uid, agent_id, audience, granted_at FROM oidc_consents"
+        ),
+    ];
+    const report = (
+        label: string,
+        d1Rows: Array<Record<string, string>>,
+        kvRows: Array<Record<string, unknown>>,
+        key: string[]
+    ): void => {
+        const keyOf = (row: Record<string, unknown>) =>
+            JSON.stringify(key.map((column) => row[column]));
+        const known = new Set(kvRows.map(keyOf));
+        const extra = d1Rows.filter((row) => !known.has(keyOf(row)));
+        console.log(`${label} in D1 but not in KV: ${extra.length}`);
+        for (const { token, ...row } of extra) {
+            const prefix = token ? `token ${token.slice(0, 6)}… ` : "";
+            console.log(`  ${prefix}${JSON.stringify(row)}`);
+        }
+    };
+    report("agents", agents, kv.agents, ["token"]);
+    report("consents", consents, kv.consents, [
+        "agent_id",
+        "repo_key",
+        "scopes_hash",
+    ]);
+    report("OIDC consents", oidcConsents, kv.oidcConsents, [
+        "agent_uid",
+        "audience",
+    ]);
+    console.log(
+        "Entries dated before the deploy were revoked during the switch: revoke " +
+            "them again. Later ones are new. Nothing was written."
+    );
+}
+
 async function main(namespace: string): Promise<void> {
+    if (verify) return reportRevoked(namespace);
     const before = await countRows();
     if (Object.values(before).some((n) => n > 0)) {
         throw new Error(
@@ -151,14 +213,15 @@ async function main(namespace: string): Promise<void> {
         console.error(JSON.stringify(result.duplicateAgentIds, null, 2));
         throw new Error(
             "Several tokens share an agent_id, which D1 does not allow. " +
-                "Revoke all but one of each, then run this again."
+                "Delete all but one of each from KV (`wrangler kv key delete " +
+                "agent_tokens:<token>`), then run this again."
         );
     }
+    const sql = toSql(result); // before the dry run ends: it may reject a value
     if (!apply) {
         console.log("Dry run: nothing was written. Pass --apply to migrate.");
         return;
     }
-    const sql = toSql(result);
     if (!sql) return;
     await withPrivateFile("import.sql", sql, (path) =>
         runWrangler([
@@ -182,7 +245,7 @@ async function main(namespace: string): Promise<void> {
 
 if (!namespaceId || namespaceId.startsWith("--")) {
     console.error(
-        "Usage: node scripts/migrate-kv-to-d1.ts --namespace-id <id> [--local] [--apply]"
+        "Usage: node scripts/migrate-kv-to-d1.ts --namespace-id <id> [--local] [--apply | --verify]"
     );
     process.exit(1);
 }

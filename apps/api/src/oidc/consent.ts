@@ -91,15 +91,4 @@ export class OidcConsentService {
             .all<OidcConsentRecord>();
         return results;
     }
-
-    async listForAgent(agentUid: string): Promise<OidcConsentRecord[]> {
-        const { results } = await this.db
-            .prepare(
-                `SELECT agent_id, agent_uid, audience, provider, granted_by, granted_at
-                 FROM oidc_consents WHERE agent_uid = ? ORDER BY granted_at`
-            )
-            .bind(agentUid)
-            .all<OidcConsentRecord>();
-        return results;
-    }
 }

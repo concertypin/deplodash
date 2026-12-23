@@ -19,7 +19,7 @@ node scripts/agent-token-manager.ts revoke <token> [--local]
 - `revoke <token>` — Delete a token (prevents API access)
 - `--local` — Target the local D1 database (for `pnpm dev` / wrangler dev)
 
-The tool reads/writes the `agents` table through `wrangler d1 execute` (helpers in `d1-cli.ts`; values must go through `sqlLiteral`). Like before, tokens it creates have no owner and no OIDC `uid`.
+The tool reads/writes the `agents` table through `wrangler d1 execute` (helpers in `d1-cli.ts`; values must go through `sqlLiteral`). `create` uses a file import, during which wrangler says a remote database does not serve queries. Like before, tokens it creates have no owner and no OIDC `uid`.
 Requires Node 24+ (native TypeScript stripping, no `--experimental-strip-types` flag needed).
 
 ## KV to D1 Migration

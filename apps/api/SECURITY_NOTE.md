@@ -108,7 +108,8 @@ about a minute and listed at most 1000 keys per page).
   cached tokens therefore reference the agent and are deleted with it, and a
   consent cannot be recorded for an agent that does not exist. Under KV,
   repository consents outlived the agent, so another user who registered the
-  same `agent_id` inherited them. The KV migration drops such leftovers.
+  same `agent_id` inherited them. The KV migration drops
+  consents that are older than the agent they would go to.
 
 ---
 

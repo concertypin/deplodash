@@ -232,10 +232,10 @@ export class ConsentService {
         const { results } = await this.db
             .prepare(
                 `SELECT * FROM consents
-                 WHERE expires_at > ?1 AND (?2 IS NULL OR granted_by = ?2)
+                 WHERE expires_at > ? ${grantedBy ? "AND granted_by = ?" : ""}
                  ORDER BY granted_at DESC`
             )
-            .bind(nowSeconds(), grantedBy || null)
+            .bind(nowSeconds(), ...(grantedBy ? [grantedBy] : []))
             .all<ConsentRow>();
         return results.map((row) => ({
             repo: row.repo,

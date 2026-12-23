@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { OidcConsentService } from "@/oidc/consent";
 import { parseAudience } from "@/oidc/audience";
 import { revokeAgentToken } from "@/middleware/agent-auth";
-import { clearDb, insertAgent } from "@tests/helpers";
+import { clearDb, insertAgent, listOidcConsents } from "@tests/helpers";
 
 const AUD_A = parseAudience(
     "https://iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/pool-a/providers/prov-a"
@@ -67,7 +67,7 @@ describe("OidcConsentService", () => {
             grantedBy: "owner",
         });
 
-        const listed = await service.listForAgent(UID_1);
+        const listed = await listOidcConsents(UID_1);
         expect(listed.map((r) => r.audience).sort()).toEqual(
             [AUD_A.audience, AUD_B.audience].sort()
         );
@@ -83,7 +83,7 @@ describe("OidcConsentService", () => {
         expect(await service.hasConsent(UID_1, AUD_B.audience)).toBe(true);
 
         await revokeAgentToken(env.DB, "token-1");
-        expect(await service.listForAgent(UID_1)).toEqual([]);
+        expect(await listOidcConsents(UID_1)).toEqual([]);
         // Another agent's consent is untouched.
         expect(await service.hasConsent(UID_2, AUD_A.audience)).toBe(true);
     });

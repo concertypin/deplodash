@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { sqlLiteral } from "./d1-cli.ts";
+import { runNode, sqlLiteral } from "./d1-cli.ts";
 import { convert, toSql, type KvEntry } from "./kv-to-d1.ts";
 
 const NOW = 1_800_000_000;
@@ -63,6 +63,44 @@ void test("sqlLiteral escapes quotes and rejects what SQL cannot hold", () => {
     assert.equal(sqlLiteral(42), "42");
     assert.throws(() => sqlLiteral(Number.NaN));
     assert.throws(() => sqlLiteral("a\0b"));
+});
+
+void test("decodes characters split across output chunks", async () => {
+    // Three bytes each, so they cannot line up with the pipe's chunk size.
+    const out = await runNode([
+        "-e",
+        "process.stdout.write('\\ud55c'.repeat(200_000))",
+    ]);
+    assert.ok(out === "\ud55c".repeat(200_000));
+});
+
+void test("names the record that SQL cannot hold, without its token", () => {
+    const result = convert(
+        [agent("secret-token-value", "a", { label: "x\0y" })],
+        NOW
+    );
+    assert.throws(
+        () => toSql(result),
+        (err: Error) =>
+            err.message.includes('agent_id "a"') &&
+            !err.message.includes("secret-token-value")
+    );
+});
+
+void test("drops consents granted to an earlier holder of the agent_id", () => {
+    const result = convert(
+        [
+            agent("t", "a", { created_at: "2026-02-01T00:00:00.000Z" }),
+            consent("a:o/r:old", { granted_at: "2026-01-31T23:59:59.999Z" }),
+            consent("a:o/r:new", { granted_at: "2026-02-01T00:00:00.001Z" }),
+        ],
+        NOW
+    );
+    assert.deepEqual(
+        result.consents.map((row) => row.scopes_hash),
+        ["new"]
+    );
+    assert.equal(result.skipped.length, 1);
 });
 
 void test("migrates agents, consents and OIDC consents into the schema", () => {

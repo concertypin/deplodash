@@ -218,6 +218,13 @@ export const consentRouter = new Hono<HonoEnv>()
             notifyWaiters(repo, agent_id);
             return c.json({ status: "ok" });
         } catch (err: unknown) {
+            // The agent was revoked after the check above.
+            if (
+                err instanceof Error &&
+                err.message.includes("FOREIGN KEY constraint failed")
+            ) {
+                return c.json({ error: "Agent not found" }, 404);
+            }
             console.error("consent: failed to grant consent", err);
             return c.json(
                 {

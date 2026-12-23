@@ -139,6 +139,27 @@ describe("re-registering a freed agent_id", () => {
         await expectNoAccess(await createAgent());
     });
 
+    it("answers 404 when the agent is revoked during the approval", async () => {
+        const token = await createAgent();
+        // GitHub is asked for the repository after the agent was checked.
+        const github = vi.mocked(fetch).getMockImplementation()!;
+        vi.mocked(fetch).mockImplementation(async (input, init) => {
+            if (init?.method === "POST") {
+                await revokeAgentToken(env.DB, token);
+                return Response.json({}, { status: 201 });
+            }
+            return github(input, init);
+        });
+        const res = await post("/api/consent", {
+            repo: REPO,
+            agent_id: "a-bot",
+            scopes: SCOPES.join(","),
+            repo_mode: "create-if-missing",
+        });
+        expect(res.status).toBe(404);
+        expect(await res.json()).toEqual({ error: "Agent not found" });
+    });
+
     it("does not create a repository for an agent that does not exist", async () => {
         const res = await post("/api/consent", {
             repo: REPO,

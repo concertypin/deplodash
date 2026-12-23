@@ -27,6 +27,7 @@ import {
     generateTestKeyPair,
     makeBaseEnv,
     insertAgent,
+    listOidcConsents,
 } from "@tests/helpers";
 
 const ISSUER = "https://deplodash.euroka.moe";
@@ -701,9 +702,7 @@ describe("user routes", () => {
                 })
             ).status
         ).toBe(200);
-        expect(await new OidcConsentService(env.DB).listForAgent(uid)).toEqual(
-            []
-        );
+        expect(await listOidcConsents(uid)).toEqual([]);
     });
 });
 
@@ -865,11 +864,7 @@ describe("agent ownership", () => {
             { environment: testEnv({ GITHUB_TOKEN: "" }) }
         );
         expect(res.status).toBe(401);
-        expect(
-            await new OidcConsentService(env.DB).listForAgent(
-                await uidOf(agent)
-            )
-        ).toEqual([]);
+        expect(await listOidcConsents(await uidOf(agent))).toEqual([]);
     });
 
     it("returns 401 when the GitHub identity cannot be verified", async () => {

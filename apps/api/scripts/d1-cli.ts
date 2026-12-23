@@ -37,15 +37,21 @@ const wranglerBin = join(
     "wrangler.js"
 );
 
-export async function runWrangler(args: string[]): Promise<string> {
+export function runWrangler(args: string[]): Promise<string> {
+    return runNode([wranglerBin, ...args]);
+}
+
+/** Run Node with `args` and return its stdout. Exported for tests. */
+export async function runNode(args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
-        const proc = spawn(process.execPath, [wranglerBin, ...args], {
+        const proc = spawn(process.execPath, args, {
             stdio: ["ignore", "pipe", "pipe"],
         });
         let out = "";
         let err = "";
-        proc.stdout.on("data", (d: Buffer) => (out += d.toString()));
-        proc.stderr.on("data", (d: Buffer) => (err += d.toString()));
+        // Decode as a stream: a character can be split across two chunks.
+        proc.stdout.setEncoding("utf8").on("data", (d: string) => (out += d));
+        proc.stderr.setEncoding("utf8").on("data", (d: string) => (err += d));
         proc.on("close", (code) => {
             if (code === 0) resolve(out);
             // With --json, wrangler reports errors on stdout.
