@@ -6,7 +6,6 @@ import { oauthRouter } from "@/routes/oauth";
 import { consentRouter } from "@/routes/consent";
 import { tokenRouter } from "@/routes/token";
 import { userRouter } from "@/routes/user";
-import { llmsRouter } from "@/routes/llms";
 import { wellKnownRouter } from "@/routes/well-known";
 import { oidcRouter } from "@/routes/oidc";
 
@@ -18,11 +17,10 @@ import { oidcRouter } from "@/routes/oidc";
  *   /api       → API token (/api/token)
  *   /api/oidc  → OIDC identity tokens (/api/oidc/token, /api/oidc/wait)
  *   /api/consent    → Consent API (/api/consent, /api/consent/revoke, /api/consent/oidc)
- *   /llms.txt  → LLM agent documentation
  *   /.well-known → OIDC discovery + JWKS (Workload Identity Federation)
  *
- * — OAuth routes, consent routes, and user routes. token API and
- * /llms.txt use Bearer token or no auth and don't need cookie-based sessions.
+ * — OAuth routes, consent routes, and user routes. The token API uses Bearer
+ * tokens and doesn't need cookie-based sessions.
  *
  * Note: the session sub-app's `use("*")` is registered on this router as
  * `/*`, so it also runs for every route mounted after it. /.well-known is
@@ -44,7 +42,6 @@ export const router = new Hono<HonoEnv>()
     )
     // Routes NOT requiring session cookie
     .route("/api", tokenRouter)
-    .route("/api/oidc", oidcRouter)
-    .route("/", llmsRouter);
+    .route("/api/oidc", oidcRouter);
 
 export type AppType = typeof router;

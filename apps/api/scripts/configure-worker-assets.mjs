@@ -14,7 +14,7 @@ const sourceConfigSchema = z.object({
         directory: z.string(),
         binding: z.string(),
         not_found_handling: z.literal("single-page-application"),
-        run_worker_first: z.literal(true),
+        run_worker_first: z.array(z.string()),
     }),
 });
 

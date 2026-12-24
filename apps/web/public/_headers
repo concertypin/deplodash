@@ -1,0 +1,3 @@
+# Cloudflare would guess text/plain from the extension.
+/llms.txt
+  Content-Type: text/markdown; charset=utf-8

@@ -15,7 +15,7 @@ repository, deplodash creates it automatically.
 
 - **Monorepo** (pnpm workspace) with `apps/api` and `apps/web`
 - **`apps/api/src/`** — Backend application (Hono on Cloudflare Workers)
-    - **`routes/`** — Route handlers (token, oidc, consent, auth, oauth, llms, user, well-known)
+    - **`routes/`** — Route handlers (token, oidc, consent, auth, oauth, user, well-known)
     - **`oidc/`** — OIDC issuer: signing key/JWKS, audience validation, identity tokens, OIDC consent
     - **`middleware/`** — Session cookie auth, Bearer token auth for agents
     - Core modules: `crypto.ts`, `github-app.ts`, `github.ts`, `token/service.ts`, `helpers.ts`, `types.ts`, `errors.ts`
@@ -143,13 +143,11 @@ This project uses pnpm.
 This project uses `wrangler` for Cloudflare Workers development and deployment.
 Configuration is in `wrangler.jsonc`.
 
+Only the paths in `assets.run_worker_first` reach the Worker; Cloudflare serves everything else as a static file or the SPA's `index.html`, which does not count towards the daily request limit. Add every new route there (`tests/unit/static-assets-routing.test.ts` checks it). The Worker cannot set headers on those pages: set them in `apps/web/public/_headers`, as for the Markdown type of `/llms.txt`.
+
 ## Known Issues / TODOs
 
 - **Agent token management** — Users can issue/revoke agent tokens from their dashboard (`HomePage.svelte`). Emergency CLI provisioning remains available via direct `node scripts/agent-token-manager.ts` invocation; the removed `pnpm run token` alias is intentionally not supported.
 - **`api.ts`** — Empty legacy v1 API placeholder. Consider removing if not needed.
 
 Cloudflare `ratelimit` binding added (`TOKEN_RATE_LIMITER`, 10 req/10s per agent_id). 429 on overflow.
-
-### M-003 — GitHub API Error Leak
-
-All error throws in `github-app.ts` strip API response bodies. `token.ts` catch uses `KNOWN_SAFE_ERRORS` allowlist.

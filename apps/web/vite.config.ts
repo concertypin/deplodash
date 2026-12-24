@@ -86,7 +86,6 @@ export default defineConfig({
             "/auth/github": proxyTarget,
             "/callback": proxyTarget,
             "/logout": proxyTarget,
-            "/llms.txt": proxyTarget,
             "/.well-known": proxyTarget,
             "/openapi.json": proxyTarget,
             "/docs": proxyTarget,

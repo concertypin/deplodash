@@ -112,7 +112,7 @@ Available scopes: `contents:read`, `contents:write`, `workflows:write`, `admin`
 
 Deplodash is an OIDC issuer, so agents can get Google Cloud credentials without a service account key. Every agent token issued from the dashboard has a stable subject `agent:<uid>`, shown under its ID on the dashboard. The uid belongs to the agent token: revoking the token retires the subject for good, even if an agent with the same ID is created again. Agent tokens created before OIDC support (no subject on the dashboard) get `409` from the OIDC endpoints; issue a new token to use them.
 
-1. Create a pool and an OIDC provider that trusts Deplodash. **Always set the attribute condition on `sub`**: the issuer is shared by every Deplodash user, so without it any Deplodash agent could use your provider. Trust only `sub` (`agent:<uid>`). `agent_id` is a name anyone can pick (two users may both have an agent called `asdf`), and `owner_github_id` is informational, so never base IAM bindings or conditions on either.
+1. Create a pool and an OIDC provider that trusts Deplodash. **Always set the attribute condition on `sub`**: the issuer is shared by every Deplodash user, so without it any Deplodash agent could use your provider. Trust only `sub` (`agent:<uid>`). `agent_id` is a name anyone can pick, and once an agent is revoked someone else can register its name, and `owner_github_id` is informational, so never base IAM bindings or conditions on either.
 
    ```sh
    gcloud iam workload-identity-pools create agents-pool --location=global
@@ -188,6 +188,8 @@ pnpm run deploy
 Run these from `apps/api`. For local development, run `pnpm db:migrate:local` there once before `pnpm dev`.
 
 ### Moving from KV
+
+These scripts did their job for the main deployment and are no longer maintained or audited.
 
 Deployments from before D1 keep agent tokens and consents in a KV namespace. After creating the database and applying migrations, but before deploying:
 
