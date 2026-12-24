@@ -28,6 +28,8 @@ const namespaceId = idIndex === -1 ? undefined : args[idIndex + 1];
 const TABLES = ["agents", "consents", "oidc_consents"] as const;
 /** `wrangler kv bulk get` accepts at most 100 keys. */
 const BULK_GET_LIMIT = 100;
+/** With --local, `wrangler kv key list` returns one page and does not say so. */
+const LOCAL_LIST_LIMIT = 1000;
 
 type KvKey = { name: string; expiration?: number };
 
@@ -54,6 +56,13 @@ async function readKv(namespace: string): Promise<KvEntry[]> {
             ]),
             "["
         ) as KvKey[];
+        if (target === "--local" && keys.length >= LOCAL_LIST_LIMIT) {
+            throw new Error(
+                `wrangler lists only the first ${LOCAL_LIST_LIMIT} keys of a local ` +
+                    `namespace, so some "${prefix}" keys may be missing. ` +
+                    "Rehearse with fewer."
+            );
+        }
         for (let i = 0; i < keys.length; i += BULK_GET_LIMIT) {
             const batch = keys.slice(i, i + BULK_GET_LIMIT);
             const values = await withPrivateFile(

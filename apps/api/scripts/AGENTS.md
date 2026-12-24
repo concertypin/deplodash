@@ -24,7 +24,7 @@ Requires Node 24+ (native TypeScript stripping, no `--experimental-strip-types` 
 
 ## KV to D1 Migration
 
-`migrate-kv-to-d1.ts` copies agent tokens and consents from the old KV namespace to an empty D1 database (one-off; delete it once production has moved). It is a dry run unless `--apply` is passed and never writes to KV. The conversion lives in `kv-to-d1.ts`, tested by `pnpm run test:migration`. Runbook: "Moving from KV" in the README.
+`migrate-kv-to-d1.ts` copies agent tokens and consents from the old KV namespace to an empty D1 database (one-off; delete it once production has moved). It is a dry run unless `--apply` is passed and never writes to KV. The conversion lives in `kv-to-d1.ts`, tested by `pnpm run test:migration`, which also runs the operator scripts against a stand-in for wrangler. With `--local` it refuses 1,000 or more keys per prefix, as wrangler lists only the first page. Runbook: "Moving from KV" in the README.
 
 ## Git Credential Helper
 

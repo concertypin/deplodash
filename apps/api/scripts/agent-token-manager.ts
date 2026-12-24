@@ -77,8 +77,7 @@ async function listTokens(): Promise<void> {
 async function createToken(agentId: string, label: string): Promise<void> {
     const token = randomBytes(24).toString("hex");
     console.log(`Registering token for agent "${agentId}"...`);
-    const createdAt = new Date().toISOString();
-    const values = [token, agentId, label, createdAt];
+    const values = [token, agentId, label, new Date().toISOString()];
     // D1 keeps the text of `--command` queries for its query insights, but not
     // of file imports, so the new token goes through a file.
     await withPrivateFile(
@@ -98,10 +97,10 @@ async function createToken(agentId: string, label: string): Promise<void> {
             ])
     );
     // An import returns no rows: check that the stored row is ours.
-    const [row] = await query<{ created_at: string }>(
-        `SELECT created_at FROM agents WHERE agent_id = ${sqlLiteral(agentId)}`
+    const [row] = await query<{ token: string }>(
+        `SELECT token FROM agents WHERE agent_id = ${sqlLiteral(agentId)}`
     );
-    if (row?.created_at !== createdAt) {
+    if (row?.token !== token) {
         throw new Error(`Agent ID "${agentId}" already exists`);
     }
     console.log(`\n  Token: ${token}\n`);

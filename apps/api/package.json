@@ -24,7 +24,7 @@
         "postinstall": "pnpm run cf-typegen",
         "test": "vitest run && pnpm run test:credential && pnpm run test:migration",
         "test:credential": "node --test scripts/deplodash-credential-helper.test.ts scripts/deplodash-credential-fallback.test.ts scripts/install-credential-helper.test.ts",
-        "test:migration": "node --test scripts/kv-to-d1.test.ts",
+        "test:migration": "node --test scripts/kv-to-d1.test.ts scripts/d1-scripts.test.ts",
         "check": "pnpm run format && pnpm run lint && pnpm run test",
         "db:migrate:local": "wrangler d1 migrations apply deplodash --local",
         "deploy": "pnpm run build && wrangler deploy"
