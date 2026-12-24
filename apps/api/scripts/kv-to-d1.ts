@@ -24,10 +24,16 @@ export type KvEntry = {
     value: unknown;
 };
 
+/** A time in the one spelling that sorts as text. */
+const timeSchema = z
+    .string()
+    .refine((text) => !Number.isNaN(Date.parse(text)))
+    .transform((text) => new Date(text).toISOString());
+
 const agentSchema = z.object({
-    agent_id: z.string(),
+    agent_id: z.string().min(1),
     label: z.string(),
-    created_at: z.string(),
+    created_at: timeSchema,
     created_by: z.string().optional(),
     created_by_id: z.number().int().optional(),
     uid: z
@@ -39,7 +45,7 @@ const agentSchema = z.object({
 const consentSchema = z.object({
     repo: z.string().min(1),
     scopes: z.string().min(1),
-    granted_at: z.string().min(1),
+    granted_at: timeSchema,
     requested_scopes: z.string().optional(),
     granted_by: z.string().optional(),
     repo_mode: z.enum(["existing-only", "create-if-missing"]).optional(),
@@ -51,7 +57,7 @@ const oidcConsentSchema = z.object({
     audience: z.string().min(1),
     provider: z.literal("gcp"),
     granted_by: z.string().min(1),
-    granted_at: z.string().min(1),
+    granted_at: timeSchema,
 });
 
 /** Key names hold user input: keep control characters out of the terminal. */

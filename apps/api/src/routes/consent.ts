@@ -18,12 +18,12 @@ import type { ParsedAudience } from "@/oidc/audience";
 import type { GitHubClient } from "@/github";
 import { authGuard } from "@/middleware";
 import { TokenService } from "@/token/service";
-import { ConsentOwnershipError } from "@/errors";
+import { AgentGoneError, ConsentOwnershipError } from "@/errors";
 import { notifyWaiters } from "@/token/wait-notifier";
 import { APPROVABLE_SCOPES, expandCompoundScopes } from "@/github/scopes";
 import { isRateLimited } from "@/rate-limit";
 import {
-    agentExists,
+    findAgentToken,
     findAgentByUid,
     isOidcOwner,
 } from "@/middleware/agent-auth";
@@ -176,7 +176,8 @@ export const consentRouter = new Hono<HonoEnv>()
 
             // Before any side effect: a consent for a free name would go to
             // whoever registers it.
-            if (!(await agentExists(c.env.DB, agent_id))) {
+            const agentToken = await findAgentToken(c.env.DB, agent_id);
+            if (agentToken === null) {
                 return c.json({ error: "Agent not found" }, 404);
             }
 
@@ -209,7 +210,7 @@ export const consentRouter = new Hono<HonoEnv>()
                 }
             }
             await tokenService.recordScopeConsents(
-                agent_id,
+                { agentId: agent_id, token: agentToken },
                 repo,
                 expandedList,
                 grantedBy,
@@ -219,14 +220,16 @@ export const consentRouter = new Hono<HonoEnv>()
             return c.json({ status: "ok" });
         } catch (err: unknown) {
             // The agent was revoked after the check above.
-            if (isMissingAgentError(err)) {
+            if (err instanceof AgentGoneError) {
                 return c.json({ error: "Agent not found" }, 404);
             }
             console.error("consent: failed to grant consent", err);
             return c.json(
                 {
                     error:
-                        err instanceof Error
+                        // GitHub's reason helps the user; others are internal.
+                        err instanceof Error &&
+                        err.message.startsWith("GitHub ")
                             ? err.message
                             : "Failed to grant consent",
                 },

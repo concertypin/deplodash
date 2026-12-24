@@ -119,6 +119,23 @@ describe("POST /api/consent", () => {
         );
     });
 
+    it("passes on GitHub's reason for a failure", async () => {
+        vi.spyOn(
+            TokenService.prototype,
+            "recordScopeConsents"
+        ).mockRejectedValue(new Error("GitHub 403 /user/repos: no permission"));
+        const resp = await consentPost({
+            repo: "testuser/repo",
+            scopes: "contents:read",
+            agent_id: "test-agent",
+        });
+        vi.restoreAllMocks();
+        expect(resp.status).toBe(500);
+        expect(await resp.json()).toEqual({
+            error: "GitHub 403 /user/repos: no permission",
+        });
+    });
+
     it("returns 500 when recording fails", async () => {
         vi.spyOn(
             TokenService.prototype,
@@ -132,7 +149,7 @@ describe("POST /api/consent", () => {
         expect(resp.status).toBe(500);
         const body = await resp.json();
         contains(body, "error");
-        expect(body.error).toContain("D1 write failed");
+        expect(body.error).toBe("Failed to grant consent");
         vi.restoreAllMocks();
     });
 

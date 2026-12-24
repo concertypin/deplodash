@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
-import { revokeAgentToken } from "@/middleware/agent-auth";
+import { registerAgentToken, revokeAgentToken } from "@/middleware/agent-auth";
 import { router } from "@/route";
 import { TokenService } from "@/token/service";
 import { clearDb, makeBaseEnv } from "@tests/helpers";
@@ -158,6 +158,27 @@ describe("re-registering a freed agent_id", () => {
         });
         expect(res.status).toBe(404);
         expect(await res.json()).toEqual({ error: "Agent not found" });
+    });
+
+    it("does not hand the approval to someone who takes the name meanwhile", async () => {
+        const token = await createAgent();
+        const github = vi.mocked(fetch).getMockImplementation()!;
+        vi.mocked(fetch).mockImplementation(async (input, init) => {
+            if (init?.method === "POST") {
+                await revokeAgentToken(env.DB, token);
+                await registerAgentToken(env.DB, "attacker-token", "a-bot");
+                return Response.json({}, { status: 201 });
+            }
+            return github(input, init);
+        });
+        const res = await post("/api/consent", {
+            repo: REPO,
+            agent_id: "a-bot",
+            scopes: SCOPES.join(","),
+            repo_mode: "create-if-missing",
+        });
+        expect(res.status).toBe(404);
+        await expectNoAccess("attacker-token");
     });
 
     it("does not create a repository for an agent that does not exist", async () => {

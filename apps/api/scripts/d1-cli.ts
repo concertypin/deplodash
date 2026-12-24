@@ -8,6 +8,49 @@ import { rmSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { parseArgs, type ParseArgsConfig } from "node:util";
+
+/**
+ * Parse the command line, exiting on anything unknown: a mistyped `--local`
+ * must not run against production.
+ */
+export function parseOptions<
+    const T extends NonNullable<ParseArgsConfig["options"]>,
+>(options: T, usage: string, positionals = 0) {
+    try {
+        const parsed = parseArgs({
+            options,
+            strict: true,
+            allowPositionals: true,
+        });
+        const extra = parsed.positionals[positionals];
+        if (extra !== undefined) throw new Error(`Unexpected "${extra}"`);
+        return parsed;
+    } catch (err: unknown) {
+        console.error(
+            `Error: ${err instanceof Error ? err.message : String(err)}\n${usage}`
+        );
+        process.exit(1);
+    }
+}
+
+/** Options that choose the database, for parseOptions. */
+export const TARGET_OPTIONS = {
+    local: { type: "boolean" },
+    remote: { type: "boolean" },
+} as const;
+
+/** Production unless told otherwise. */
+export function targetFlag(options: {
+    local?: boolean | undefined;
+    remote?: boolean | undefined;
+}): "--local" | "--remote" {
+    if (options.local && options.remote) {
+        console.error("Error: --local and --remote exclude each other");
+        process.exit(1);
+    }
+    return options.local ? "--local" : "--remote";
+}
 
 export const DATABASE = "deplodash";
 

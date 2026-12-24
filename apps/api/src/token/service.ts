@@ -75,14 +75,14 @@ export class TokenService {
 
     /** @see ConsentService.recordScopeConsents */
     recordScopeConsents(
-        agentId: string,
+        agent: { agentId: string; token: string },
         repo: string,
         scopes: string[],
         grantedBy: string,
         repoMode: RepositoryMode
     ): Promise<void> {
         return this.consentService.recordScopeConsents(
-            agentId,
+            agent,
             repo,
             scopes,
             grantedBy,
@@ -146,10 +146,9 @@ export class TokenService {
     /**
      * Attempt to get a token for the given agent + repo + scopes.
      *
-     * 1. Check cache first.
-     * 2. If no cache, check consent (generic, per-repo).
-     * 3. If consent exists, fetch and cache a new token.
-     * 4. If no consent, return needs_consent URL for user approval.
+     * 1. Without a consent, return needs_consent URL for user approval.
+     * 2. Return a cached token for the approved scopes, if any.
+     * 3. Otherwise fetch and cache a new token.
      *
      * @param getToken - Callback that actually fetches the token from GitHub App API.
      */
@@ -168,15 +167,6 @@ export class TokenService {
         const { repo, scopes, baseUrl } = params;
         if (scopes.length === 0) {
             throw new Error("Scopes list cannot be empty");
-        }
-
-        const cached = await this.getCachedToken(params.agentId, repo, scopes);
-        if (cached) {
-            return {
-                status: "ok",
-                token: cached.token,
-                expires_at: cached.expires_at,
-            };
         }
 
         let effectiveScopes: string[];
@@ -207,26 +197,20 @@ export class TokenService {
             effectiveScopes = foundScopes;
         }
 
-        // 3. Check cache for effective scopes
-        const sameScopes =
-            effectiveScopes.length === scopes.length &&
-            effectiveScopes.every((s, i) => s === scopes[i]);
-        if (!sameScopes) {
-            const effectiveCached = await this.getCachedToken(
-                params.agentId,
-                repo,
-                effectiveScopes
-            );
-            if (effectiveCached) {
-                return {
-                    status: "ok",
-                    token: effectiveCached.token,
-                    expires_at: effectiveCached.expires_at,
-                };
-            }
+        const cached = await this.getCachedToken(
+            params.agentId,
+            repo,
+            effectiveScopes
+        );
+        if (cached) {
+            return {
+                status: "ok",
+                token: cached.token,
+                expires_at: cached.expires_at,
+            };
         }
 
-        // 4. Fetch token with effective scopes
+        // Fetch token with effective scopes
         const result = await getToken(effectiveScopes);
         await this.cacheToken(
             params.agentId,

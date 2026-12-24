@@ -224,6 +224,27 @@ void test("keeps control characters of key names out of its messages", () => {
     assert.doesNotMatch(skipped[0]!, /[\u0000-\u001f]/);
 });
 
+void test("compares times, not their spelling", () => {
+    const { agents, consents } = convert(
+        [
+            agent("t", "a", { created_at: "2026-02-01T00:00:00Z" }),
+            // Sorts before the agent's as text, but is later.
+            consent("a:o/r:h", { granted_at: "2026-02-01T00:00:00.500Z" }),
+        ],
+        NOW
+    );
+    assert.equal(agents[0]?.created_at, "2026-02-01T00:00:00.000Z");
+    assert.equal(consents.length, 1);
+});
+
+void test("skips agents without a usable creation time", () => {
+    for (const created_at of ["", "yesterday"]) {
+        const result = convert([agent("t", "a", { created_at })], NOW);
+        assert.deepEqual(result.agents, []);
+        assert.equal(result.skipped.length, 1);
+    }
+});
+
 void test("skips malformed, unowned and expired records", () => {
     const result = convert(
         [

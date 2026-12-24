@@ -10,7 +10,7 @@ import type { ConsentEntry, RepositoryMode } from "@/types";
 import { hashScopes } from "@/github/scopes";
 import { nowSeconds } from "@/db";
 import { normalizeRepo } from "@/helpers";
-import { ConsentOwnershipError } from "@/errors";
+import { AgentGoneError, ConsentOwnershipError } from "@/errors";
 
 const CONSENT_TTL_SECONDS = 90 * 24 * 3600;
 
@@ -169,28 +169,35 @@ export class ConsentService {
     /**
      * Record one consent per scope, so each can be revoked on its own.
      * All or nothing: a batch is a transaction (and a single round trip).
+     *
+     * Throws AgentGoneError unless the agent still has the given token: its
+     * name may have passed to someone else since the caller looked it up.
      */
     async recordScopeConsents(
-        agentId: string,
+        agent: { agentId: string; token: string },
         repo: string,
         scopes: string[],
         grantedBy: string,
         repoMode: RepositoryMode
     ): Promise<void> {
-        await this.db.batch(
+        const results = await this.db.batch(
             await Promise.all(
                 scopes.map((scope) =>
                     this.insertStatement(
-                        agentId,
+                        agent.agentId,
                         repo,
                         [scope],
                         scopes,
                         grantedBy,
-                        repoMode
+                        repoMode,
+                        agent.token
                     )
                 )
             )
         );
+        if (results.some((result) => result.meta.changes === 0)) {
+            throw new AgentGoneError();
+        }
     }
 
     private async insertStatement(
@@ -199,14 +206,17 @@ export class ConsentService {
         scopes: string[],
         requestedScopes: string[] | undefined,
         grantedBy: string | undefined,
-        repoMode: RepositoryMode
+        repoMode: RepositoryMode,
+        agentToken?: string
     ): Promise<D1PreparedStatement> {
         return this.db
             .prepare(
                 `INSERT OR REPLACE INTO consents
                     (agent_id, repo_key, scopes_hash, repo, scopes,
                      requested_scopes, granted_at, granted_by, repo_mode, expires_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+                 WHERE ?11 IS NULL OR EXISTS (
+                     SELECT 1 FROM agents WHERE agent_id = ?1 AND token = ?11)`
             )
             .bind(
                 agentId,
@@ -218,7 +228,8 @@ export class ConsentService {
                 new Date().toISOString(),
                 grantedBy || null,
                 repoMode,
-                nowSeconds() + CONSENT_TTL_SECONDS
+                nowSeconds() + CONSENT_TTL_SECONDS,
+                agentToken ?? null
             );
     }
 
@@ -253,7 +264,8 @@ export class ConsentService {
     // ─── Revoke ──────────────────────────────────────────────────────────────
 
     /**
-     * Revoke consent for (agentId, repo, scopes).
+     * Revoke consent for (agentId, repo, scopes) and drop the agent's cached
+     * tokens for the repo, any of which may rest on it.
      * When `caller` is provided, only a record they granted (or one without a
      * recorded granter) is deleted; otherwise throws ConsentOwnershipError.
      */
@@ -263,21 +275,29 @@ export class ConsentService {
         scopes: string[],
         caller?: string
     ): Promise<void> {
-        const { results } = await this.db
-            .prepare(
-                `DELETE FROM consents
-                 WHERE agent_id = ?1 AND repo_key = ?2 AND scopes_hash = ?3
-                   AND (?4 IS NULL OR granted_by IS NULL OR granted_by = ?4)
-                 RETURNING agent_id`
-            )
-            .bind(
-                agentId,
-                normalizeRepo(repo),
-                await hashScopes(scopes),
-                caller || null
-            )
-            .all();
-        if (caller && results.length === 0) throw new ConsentOwnershipError();
+        const revocable = `FROM consents
+            WHERE agent_id = ?1 AND repo_key = ?2 AND scopes_hash = ?3
+              AND (?4 IS NULL OR granted_by IS NULL OR granted_by = ?4)`;
+        const params = [
+            agentId,
+            normalizeRepo(repo),
+            await hashScopes(scopes),
+            caller || null,
+        ];
+        const [, deleted] = await this.db.batch([
+            this.db
+                .prepare(
+                    `DELETE FROM token_cache
+                     WHERE agent_id = ?1 AND repo_key = ?2
+                       AND EXISTS (SELECT 1 ${revocable})`
+                )
+                .bind(...params),
+            this.db
+                .prepare(`DELETE ${revocable} RETURNING agent_id`)
+                .bind(...params),
+        ]);
+        if (caller && deleted?.results.length === 0)
+            throw new ConsentOwnershipError();
     }
 
     /**

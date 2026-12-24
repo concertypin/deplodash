@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
 
 const FAKE_WRANGLER = `
@@ -123,6 +124,7 @@ function setUp(t: TestContext, kv: Record<string, KvRecord> = {}) {
         "junction"
     );
     mkdirSync(join(dir, "tmp"));
+    writeFileSync(join(dir, "log"), "");
     writeFileSync(join(dir, "kv.json"), JSON.stringify(kv));
     const db = new DatabaseSync(join(dir, "d1.sqlite"));
     t.after(() => {
@@ -166,8 +168,8 @@ function setUp(t: TestContext, kv: Record<string, KvRecord> = {}) {
         leftovers: () => readdirSync(join(dir, "tmp")),
         calls: () =>
             readFileSync(join(dir, "log"), "utf8")
-                .trim()
                 .split("\n")
+                .filter(Boolean)
                 .map((line) => JSON.parse(line) as Call),
         manage: (args: string[], env?: Record<string, string>) =>
             run("agent-token-manager.ts", args, env),
@@ -381,6 +383,113 @@ void test("migrate refuses when only consents are left over", (t) => {
     assert.match(migrate(["--apply"]).output, /not empty/);
 });
 
+void test("a mistyped option is refused before anything runs", (t) => {
+    const { manage, migrate, calls } = setUp(t, agents(1));
+    // Ignored, each of these would act on production or store "--local".
+    for (const { status, output } of [
+        migrate(["--locla", "--apply"]),
+        migrate(["local", "--apply"]),
+        migrate(["--local", "--remote", "--apply"]),
+        manage(["create", "bot", "--locla"]),
+        manage(["create", "bot", "--label", "--local"]),
+        manage(["create", "bot", "local"]),
+        manage(["revoke", "token", "--locla"]),
+    ]) {
+        assert.equal(status, 1, output);
+    }
+    assert.deepEqual(calls(), []);
+});
+
+void test("create asks before it imports", (t) => {
+    const { manage, calls } = setUp(t);
+    assert.equal(manage(["create", "bot"]).status, 0);
+    const before = calls().length;
+    const { status, output } = manage(["create", "bot"]);
+    assert.equal(status, 1);
+    assert.match(output, /already exists/);
+    // An import takes the remote database offline for a moment.
+    assert.ok(
+        calls()
+            .slice(before)
+            .every((call) => !call.file)
+    );
+});
+
+void test("the stand-in enforces foreign keys like D1", (t) => {
+    const { db, manage, migrate, tokens } = setUp(t, everything());
+    assert.equal(migrate(["--apply"]).status, 0);
+    // Through the scripts' own connection, not the one of this test.
+    assert.equal(manage(["revoke", String(tokens()[0])]).status, 0);
+    for (const table of ["consents", "oidc_consents"]) {
+        assert.equal(
+            db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n,
+            0
+        );
+    }
+});
+
+void test("works with the real wrangler, also when colors are forced", (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "deplodash-test-"));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    writeFileSync(
+        join(cwd, "wrangler.json"),
+        JSON.stringify({
+            name: "test",
+            compatibility_date: "2026-01-01",
+            d1_databases: [
+                {
+                    binding: "DB",
+                    database_name: "deplodash",
+                    database_id: "test",
+                    migrations_dir: fileURLToPath(
+                        new URL("../migrations", import.meta.url)
+                    ),
+                },
+            ],
+        })
+    );
+    writeFileSync(
+        join(cwd, "kv.json"),
+        JSON.stringify(
+            Object.entries(everything()).map(([key, { value, ...rest }]) => ({
+                key,
+                value: JSON.stringify(value),
+                ...rest,
+            }))
+        )
+    );
+    const run = (script: string, args: string[]) => {
+        const { status, stdout, stderr } = spawnSync(
+            process.execPath,
+            [fileURLToPath(new URL(script, import.meta.url)), ...args],
+            {
+                cwd,
+                encoding: "utf8",
+                timeout: 60_000,
+                env: {
+                    ...process.env,
+                    CI: "1", // no prompts
+                    FORCE_COLOR: "1",
+                    WRANGLER_SEND_METRICS: "false",
+                },
+            }
+        );
+        assert.equal(status, 0, stdout + stderr);
+        return stdout;
+    };
+    const wrangler = "../node_modules/wrangler/bin/wrangler.js";
+    const kv = ["--namespace-id", "ns", "--local"];
+    run(wrangler, ["d1", "migrations", "apply", "deplodash", "--local"]);
+    run(wrangler, ["kv", "bulk", "put", "kv.json", ...kv]);
+    run("migrate-kv-to-d1.ts", [...kv, "--apply"]);
+    const report = run("migrate-kv-to-d1.ts", [...kv, "--verify"]);
+    assert.doesNotMatch(report, /: [1-9]\d*$/m);
+    assert.match(
+        run("agent-token-manager.ts", ["list", "--local"]),
+        /token-0 .*agent_id=agent-0/
+    );
+});
+
 void test("list and revoke", (t) => {
     const { manage, tokens, calls } = setUp(t);
     for (const id of ["it's", "other"])
@@ -432,20 +541,26 @@ void test("--verify shows consents that changed and what D1 lacks", (t) => {
     const kv = {
         ...agents(2),
         "consent:agent-0:o/r:narrowed": consentAt(
-            "2026-03-02",
+            "2026-03-02T00:00:00.000Z",
             "existing-only"
         ),
-        "consent:agent-0:o/r:same": consentAt("2026-02-01", "existing-only"),
-        "consent:agent-0:o/r:renewed": consentAt("2026-02-01", "existing-only"),
+        "consent:agent-0:o/r:same": consentAt(
+            "2026-02-01T00:00:00.000Z",
+            "existing-only"
+        ),
+        "consent:agent-0:o/r:renewed": consentAt(
+            "2026-02-01T00:00:00.000Z",
+            "existing-only"
+        ),
     };
     const { db, migrate } = setUp(t, kv);
     db.exec(
         "INSERT INTO agents (token, agent_id, label, created_at) VALUES ('token-0', 'agent-0', '', 'x')"
     );
     for (const [hash, grantedAt] of [
-        ["narrowed", "2026-02-01"],
-        ["same", "2026-02-01"],
-        ["renewed", "2026-03-01"], // approved after the deploy
+        ["narrowed", "2026-02-01T00:00:00.000Z"],
+        ["same", "2026-02-01T00:00:00.000Z"],
+        ["renewed", "2026-03-01T00:00:00.000Z"], // approved after the deploy
     ]) {
         db.prepare(
             `INSERT INTO consents (agent_id, repo_key, scopes_hash, repo, scopes, granted_at, repo_mode, expires_at)

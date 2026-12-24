@@ -16,8 +16,11 @@
 import { randomBytes } from "node:crypto";
 import {
     DATABASE,
+    parseOptions,
     runWrangler,
     sqlLiteral,
+    TARGET_OPTIONS,
+    targetFlag,
     withPrivateFile,
 } from "./d1-cli.ts";
 
@@ -28,12 +31,7 @@ interface AgentRow {
     created_at: string;
 }
 
-const cliArgs = process.argv.slice(2);
-const cliCmd = cliArgs[0];
-const target = cliArgs.includes("--local") ? "--local" : "--remote";
-
-function help(): void {
-    console.log(`
+const USAGE = `
 Usage:
   list                              List all agent tokens
   create <agent-id> [--label <n>]   Create a new token
@@ -41,8 +39,14 @@ Usage:
 
 Options:
   --local    Operate on the local D1 database (wrangler dev)
-`);
-}
+`;
+const { values: options, positionals } = parseOptions(
+    { ...TARGET_OPTIONS, label: { type: "string" } },
+    USAGE,
+    2
+);
+const [command, argument] = positionals;
+const target = targetFlag(options);
 
 /** Run one statement and return its rows. */
 async function query<Row>(sql: string): Promise<Row[]> {
@@ -75,6 +79,13 @@ async function listTokens(): Promise<void> {
 }
 
 async function createToken(agentId: string, label: string): Promise<void> {
+    const taken = await query(
+        `SELECT 1 FROM agents WHERE agent_id = ${sqlLiteral(agentId)}`
+    );
+    // Ask first: the import below takes a remote database offline for a moment.
+    if (taken.length > 0) {
+        throw new Error(`Agent ID "${agentId}" already exists`);
+    }
     const token = randomBytes(24).toString("hex");
     console.log(`Registering token for agent "${agentId}"...`);
     const values = [token, agentId, label, new Date().toISOString()];
@@ -118,37 +129,28 @@ async function revokeToken(token: string): Promise<void> {
 
 async function main(): Promise<void> {
     try {
-        switch (cliCmd) {
+        switch (command) {
             case "list":
                 await listTokens();
                 break;
             case "create": {
-                const agentId = cliArgs[1];
-                if (!agentId || agentId.startsWith("--")) {
-                    console.error("Error: agent-id is required");
-                    help();
+                if (!argument) {
+                    console.error(`Error: agent-id is required\n${USAGE}`);
                     process.exit(1);
                 }
-                const labelIdx = cliArgs.indexOf("--label");
-                const label =
-                    labelIdx !== -1 && cliArgs[labelIdx + 1]
-                        ? cliArgs[labelIdx + 1]!
-                        : agentId;
-                await createToken(agentId, label);
+                await createToken(argument, options.label || argument);
                 break;
             }
             case "revoke": {
-                const token = cliArgs[1];
-                if (!token || token.startsWith("--")) {
-                    console.error("Error: token is required");
-                    help();
+                if (!argument) {
+                    console.error(`Error: token is required\n${USAGE}`);
                     process.exit(1);
                 }
-                await revokeToken(token);
+                await revokeToken(argument);
                 break;
             }
             default:
-                help();
+                console.error(USAGE);
                 process.exit(1);
         }
     } catch (err: unknown) {

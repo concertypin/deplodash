@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
 import { nowSeconds } from "@/db";
+import { ConsentOwnershipError } from "@/errors";
 import { TokenService } from "@/token/service";
 import { clearDb, countRoundTrips, seedAgents } from "@tests/helpers";
 
@@ -109,6 +110,54 @@ describe("revoking one consent", () => {
     });
 });
 
+describe("cached tokens of a revoked consent", () => {
+    const cache = (agent: string, repo: string, scopes: string[]) =>
+        service.cacheToken(
+            agent,
+            repo,
+            scopes,
+            "ghs_x",
+            new Date(Date.now() + 3600_000).toISOString()
+        );
+    const both = [...READ, "issues:write"];
+
+    beforeEach(async () => {
+        await service.recordConsent(AGENT, REPO, READ, undefined, "me");
+        await cache(AGENT, REPO, READ);
+        await cache(AGENT, REPO, both);
+        await cache(AGENT, "me/two", READ);
+        await cache("other-agent", REPO, READ);
+    });
+
+    it("are deleted, also those with more scopes, but no others", async () => {
+        await service.revokeConsent(AGENT, REPO, READ, "me");
+        expect(await service.getCachedToken(AGENT, REPO, READ)).toBeNull();
+        expect(await service.getCachedToken(AGENT, REPO, both)).toBeNull();
+        expect(
+            await service.getCachedToken(AGENT, "me/two", READ)
+        ).not.toBeNull();
+        expect(
+            await service.getCachedToken("other-agent", REPO, READ)
+        ).not.toBeNull();
+    });
+
+    it("stay when someone else tries to revoke it", async () => {
+        await expect(
+            service.revokeConsent(AGENT, REPO, READ, "someone-else")
+        ).rejects.toThrow(ConsentOwnershipError);
+        expect(await service.getCachedToken(AGENT, REPO, READ)).not.toBeNull();
+    });
+
+    it("are not served by requestToken without a consent", async () => {
+        await env.DB.prepare("DELETE FROM consents").run();
+        const result = await service.requestToken(
+            { repo: REPO, scopes: READ, baseUrl: "http://x", agentId: AGENT },
+            () => Promise.reject(new Error("must not ask GitHub"))
+        );
+        expect(result.status).toBe("needs_consent");
+    });
+});
+
 describe("stored lifetimes", () => {
     it("expires a consent after 90 days", async () => {
         await service.recordConsent(AGENT, REPO, READ);
@@ -134,11 +183,18 @@ describe("stored lifetimes", () => {
     });
 });
 
+describe("caching a token with an unreadable expiry", () => {
+    it("skips the cache instead of failing", async () => {
+        await service.cacheToken(AGENT, REPO, READ, "ghs_x", "not a date");
+        expect(await service.getCachedToken(AGENT, REPO, READ)).toBeNull();
+    });
+});
+
 describe("lookups for a token request", () => {
     it("take one query each, however many scopes are requested", async () => {
         const scopes = [...READ, "issues:write", "pulls:write", "checks:read"];
         await service.recordScopeConsents(
-            AGENT,
+            { agentId: AGENT, token: `seed-${AGENT}` },
             REPO,
             scopes,
             "me",

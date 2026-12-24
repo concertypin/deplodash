@@ -47,10 +47,6 @@ function jsonResponse(data: unknown, status = 200): Response {
     });
 }
 
-async function clearKv(): Promise<void> {
-    await clearDb(env.DB);
-}
-
 function makeEnv(): HonoEnv["Bindings"] {
     return {
         ...BASE_ENV,
@@ -81,7 +77,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
     resetKeyCache();
-    await clearKv();
+    await clearDb(env.DB);
     mockFetch = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", mockFetch);
 });

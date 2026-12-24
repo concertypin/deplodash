@@ -133,6 +133,43 @@ describe("POST /api/consent", () => {
     });
 });
 
+describe("POST /api/token", () => {
+    it("does not serve a cached token whose consent is gone", async () => {
+        const service = new TokenService(env.DB);
+        await service.cacheToken(
+            "agent",
+            REPO,
+            ["contents:read"],
+            "ghs_cached",
+            new Date(Date.now() + 3600_000).toISOString()
+        );
+        const ask = async () =>
+            await router.request(
+                "http://localhost/api/token",
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        Authorization: "Bearer seed-agent",
+                    },
+                    body: JSON.stringify({
+                        repo: REPO,
+                        scopes: ["contents:read"],
+                    }),
+                },
+                makeBaseEnv({ DB: env.DB })
+            );
+        const refused = await ask();
+        expect(refused.status).toBe(202);
+        expect(await refused.text()).not.toContain("ghs_cached");
+        // It is the consent that decides: with one, the cache is used.
+        await service.recordConsent("agent", REPO, ["contents:read"]);
+        expect(await (await ask()).json()).toMatchObject({
+            token: "ghs_cached",
+        });
+    });
+});
+
 describe("consents granted by someone else", () => {
     beforeEach(async () => {
         const service = new TokenService(env.DB);

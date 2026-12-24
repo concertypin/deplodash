@@ -195,12 +195,12 @@ Deployments from before D1 keep agent tokens and consents in a KV namespace. Aft
 # Dry run: shows what would be migrated or skipped, writes nothing
 node scripts/migrate-kv-to-d1.ts --namespace-id <old KV namespace ID>
 
-# Build first: this keeps the switch below short
-pnpm run build
+# Build the API and the web app first: this keeps the switch below short
+pnpm -w run build
 
 # Migrate, then deploy right away
 node scripts/migrate-kv-to-d1.ts --namespace-id <old KV namespace ID> --apply
-pnpm run deploy
+pnpm exec wrangler deploy
 
 # A few minutes after the deploy: lists what changed in KV during the switch
 node scripts/migrate-kv-to-d1.ts --namespace-id <old KV namespace ID> --verify

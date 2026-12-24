@@ -52,7 +52,7 @@ export async function cacheToken(
     const now = nowSeconds();
     const safeUntil =
         Math.floor(new Date(expiresAt).getTime() / 1000) - DROP_BUFFER_SECONDS;
-    if (safeUntil <= now) return;
+    if (!(safeUntil > now)) return; // also for an unreadable date (NaN)
     await db
         .prepare(
             `INSERT OR REPLACE INTO token_cache

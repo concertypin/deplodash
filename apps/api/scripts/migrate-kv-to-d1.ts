@@ -12,18 +12,28 @@
 
 import {
     DATABASE,
+    parseOptions,
     runWrangler,
     sqlLiteral,
+    TARGET_OPTIONS,
+    targetFlag,
     withPrivateFile,
 } from "./d1-cli.ts";
 import { convert, PREFIXES, toSql, type KvEntry } from "./kv-to-d1.ts";
 
-const args = process.argv.slice(2);
-const target = args.includes("--local") ? "--local" : "--remote";
-const apply = args.includes("--apply");
-const verify = args.includes("--verify");
-const idIndex = args.indexOf("--namespace-id");
-const namespaceId = idIndex === -1 ? undefined : args[idIndex + 1];
+const USAGE =
+    "Usage: node scripts/migrate-kv-to-d1.ts --namespace-id <id> [--local] [--apply | --verify]";
+const options = parseOptions(
+    {
+        ...TARGET_OPTIONS,
+        apply: { type: "boolean", default: false },
+        verify: { type: "boolean", default: false },
+        "namespace-id": { type: "string" },
+    },
+    USAGE
+).values;
+const { apply, verify, "namespace-id": namespaceId } = options;
+const target = targetFlag(options);
 
 const TABLES = ["agents", "consents", "oidc_consents"] as const;
 /** `wrangler kv bulk get` accepts at most 100 keys. */
@@ -188,17 +198,18 @@ async function reportDifferences(namespace: string): Promise<void> {
             "in D1 but not in KV",
             d1Rows.filter((row) => !inKv.has(keyOf(row)))
         );
-        print(
-            "granted again in KV since (KV version shown)",
-            d1Rows.flatMap((row) => {
-                const kvRow = inKv.get(keyOf(row));
-                const grantedAt = kvRow?.granted_at;
-                return typeof grantedAt === "string" &&
-                    grantedAt > (row.granted_at ?? "")
-                    ? [kvRow!]
-                    : [];
-            })
-        );
+        if (kvRows !== kv.agents)
+            print(
+                "granted again in KV since (KV version shown)",
+                d1Rows.flatMap((row) => {
+                    const kvRow = inKv.get(keyOf(row));
+                    const grantedAt = kvRow?.granted_at;
+                    return typeof grantedAt === "string" &&
+                        grantedAt > (row.granted_at ?? "")
+                        ? [kvRow!]
+                        : [];
+                })
+            );
         print(
             "in KV but not in D1",
             kvRows.filter((row) => !inD1.has(keyOf(row)))
@@ -276,10 +287,8 @@ async function main(namespace: string): Promise<void> {
     console.log("Migrated and verified.");
 }
 
-if (!namespaceId || namespaceId.startsWith("--")) {
-    console.error(
-        "Usage: node scripts/migrate-kv-to-d1.ts --namespace-id <id> [--local] [--apply | --verify]"
-    );
+if (!namespaceId) {
+    console.error(USAGE);
     process.exit(1);
 }
 try {
