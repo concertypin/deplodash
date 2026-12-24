@@ -65,8 +65,6 @@ const VALID_SCOPES: Record<string, true> = {
     "deployments:write": true,
     "administration:read": true,
     "administration:write": true,
-    "members:read": true,
-    "members:write": true,
     "secrets:read": true,
     "secrets:write": true,
     "pages:read": true,

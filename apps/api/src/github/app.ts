@@ -8,16 +8,16 @@
  * Installation ID is resolved dynamically via the GitHub API:
  *   - GET /users/{owner}/installation   (for user accounts)
  *   - GET /orgs/{owner}/installation    (for organizations)
+ *
+ * Do not store lookups by owner or repository name across requests: a name can
+ * pass to someone else, and a stale installation ID would then hand out tokens
+ * for the previous owner's repositories.
  */
 
 import { z } from "zod";
 import { pemToCryptoKey } from "@/github/pem-utils";
 import { signJwt } from "@/github/jwt";
 import { permissionsFromScopes } from "@/github/scopes";
-import { nowSeconds } from "@/db";
-
-/** How long installation IDs and repository existence stay cached. */
-const CACHE_TTL_SECONDS = 7 * 86400;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -52,45 +52,12 @@ export class GitHubApp {
     private appId: string;
     private privateKeyPem: string;
     private keyPromise: Promise<CryptoKey> | null = null;
-    /** Cached installation ID per owner (in-memory, per-request). */
+    /** Installation ID per owner. Lives as long as the instance: one request. */
     private installationCache: Map<string, string> = new Map();
-    /** D1 database for cross-isolate caching of installation IDs and repo existence. */
-    private readonly db: D1Database | undefined;
 
-    constructor(appId: string, privateKeyPem: string, db?: D1Database) {
+    constructor(appId: string, privateKeyPem: string) {
         this.appId = appId;
         this.privateKeyPem = privateKeyPem;
-        this.db = db;
-    }
-
-    /** Read the shared cache. A D1 failure counts as a miss. */
-    private async cacheGet(key: string): Promise<string | null> {
-        if (!this.db) return null;
-        try {
-            return await this.db
-                .prepare(
-                    "SELECT value FROM github_cache WHERE key = ? AND expires_at > ?"
-                )
-                .bind(key, nowSeconds())
-                .first<string>("value");
-        } catch {
-            return null;
-        }
-    }
-
-    /** Write the shared cache. A D1 failure is non-fatal. */
-    private async cachePut(key: string, value: string): Promise<void> {
-        if (!this.db) return;
-        try {
-            await this.db
-                .prepare(
-                    "INSERT OR REPLACE INTO github_cache (key, value, expires_at) VALUES (?, ?, ?)"
-                )
-                .bind(key, value, nowSeconds() + CACHE_TTL_SECONDS)
-                .run();
-        } catch {
-            // Only a cache: the next request asks GitHub again
-        }
     }
 
     /**
@@ -125,14 +92,6 @@ export class GitHubApp {
     async resolveInstallationId(owner: string): Promise<string> {
         const cached = this.installationCache.get(owner);
         if (cached) return cached;
-
-        // Check the shared cache before hitting GitHub API
-        const cacheKey = `installation_id::${owner}`;
-        const stored = await this.cacheGet(cacheKey);
-        if (stored) {
-            this.installationCache.set(owner, stored);
-            return stored;
-        }
 
         const jwt = await this.getJwt();
         const headers = {
@@ -181,7 +140,6 @@ export class GitHubApp {
         }
 
         this.installationCache.set(owner, installationId);
-        await this.cachePut(cacheKey, installationId);
         return installationId;
     }
 
@@ -246,12 +204,8 @@ export class GitHubApp {
     /**
      * Check whether a repository exists via the GitHub API.
      * Returns `false` only on HTTP 404; throws on any other error.
-     * Successful lookups are cached for 7 days.
      */
     async repoExists(owner: string, repo: string): Promise<boolean> {
-        const cacheKey = `repo_exists::${owner}/${repo}`;
-        if ((await this.cacheGet(cacheKey)) === "1") return true;
-
         const installationId = await this.resolveInstallationId(owner);
         const adminToken = await this.getInstallationToken(
             { administration: "write" },
@@ -267,10 +221,7 @@ export class GitHubApp {
                 },
             }
         );
-        if (checkRes.status === 200) {
-            await this.cachePut(cacheKey, "1");
-            return true;
-        }
+        if (checkRes.status === 200) return true;
         if (checkRes.status !== 404) {
             throw new Error(
                 `Failed to check repo existence: ${checkRes.status}`
@@ -297,7 +248,6 @@ export class GitHubApp {
             );
         }
 
-        const cacheKey = `repo_exists::${owner}/${repo}`;
         const installationId = await this.resolveInstallationId(owner);
         const adminToken = await this.getInstallationToken(
             { administration: "write" },
@@ -336,8 +286,6 @@ export class GitHubApp {
             );
         }
 
-        // Cache newly created repo (7 day TTL)
-        await this.cachePut(cacheKey, "1");
         return true;
     }
 }

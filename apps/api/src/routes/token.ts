@@ -19,7 +19,7 @@ import { bodyLimit } from "hono/body-limit";
 import { TokenService } from "@/token/service";
 import { GitHubApp } from "@/github/app";
 import { addWaiter } from "@/token/wait-notifier";
-import { expandCompoundScopes } from "@/github/scopes";
+import { APPROVABLE_SCOPES, expandCompoundScopes } from "@/github/scopes";
 import { buildConsentUrl } from "@/helpers";
 import { isRateLimited } from "@/rate-limit";
 import { waitForApproval } from "@/token/long-poll";
@@ -49,6 +49,18 @@ const requestTokenSchema = z
             scopes: normalized,
             repo_mode,
         };
+    })
+    // Consents and cached tokens outlive a scope's removal from the list, so
+    // an unsupported scope must not reach them.
+    .superRefine(({ scopes }, ctx) => {
+        const unsupported = scopes.filter((s) => !APPROVABLE_SCOPES.has(s));
+        if (unsupported.length > 0) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["scopes"],
+                message: `Unsupported scopes: ${unsupported.join(", ")}`,
+            });
+        }
     });
 
 const tokenResponseSchema = z.object({
@@ -142,7 +154,7 @@ export const tokenRouter = new Hono<HonoEnv>().post(
         }
 
         try {
-            const gh = new GitHubApp(appId, privateKey, c.env.DB);
+            const gh = new GitHubApp(appId, privateKey);
             const tokenService = new TokenService(c.env.DB);
             const agentId = c.get("agent_id")!;
             const agentUid = c.get("agent")!.info.uid;

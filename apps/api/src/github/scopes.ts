@@ -10,6 +10,10 @@
 
 /**
  * Map each Deplodash scope to its [GitHub permission name, permission level].
+ *
+ * Repository permissions only. GitHub does not limit organization permissions
+ * (e.g. `members`) to the token's repository, but a repository admin can approve
+ * any scope listed here.
  */
 export const SCOPE_TO_GITHUB: Record<string, [string, string]> = {
     "contents:read": ["contents", "read"],
@@ -25,8 +29,6 @@ export const SCOPE_TO_GITHUB: Record<string, [string, string]> = {
     "deployments:write": ["deployments", "write"],
     "administration:read": ["administration", "read"],
     "administration:write": ["administration", "write"],
-    "members:read": ["members", "read"],
-    "members:write": ["members", "write"],
     "secrets:read": ["secrets", "read"],
     "secrets:write": ["secrets", "write"],
     "pages:read": ["pages", "read"],
@@ -78,8 +80,6 @@ export const SCOPE_LABELS: Record<string, string> = {
     "deployments:write": "Manage deployments",
     "administration:read": "View repository settings",
     "administration:write": "Manage repository settings (rename, delete)",
-    "members:read": "View collaborators",
-    "members:write": "Manage collaborators",
     "secrets:read": "View repository secrets & variables",
     "secrets:write": "Manage repository secrets & variables",
     "pages:read": "View GitHub Pages settings",
@@ -148,12 +148,7 @@ export const SCOPE_CATEGORIES: Record<
     },
     security: {
         label: "🛡️ Security & Access",
-        scopes: [
-            "secrets:read",
-            "secrets:write",
-            "members:read",
-            "members:write",
-        ],
+        scopes: ["secrets:read", "secrets:write"],
     },
     pages: {
         label: "🌐 Pages & Webhooks",
@@ -187,8 +182,6 @@ export type Scope =
     | "deployments:write"
     | "administration:read"
     | "administration:write"
-    | "members:read"
-    | "members:write"
     | "secrets:read"
     | "secrets:write"
     | "pages:read"

@@ -19,6 +19,5 @@ export async function purgeExpired(db: D1Database): Promise<void> {
     await db.batch([
         db.prepare("DELETE FROM consents WHERE expires_at <= ?").bind(now),
         db.prepare("DELETE FROM token_cache WHERE expires_at <= ?").bind(now),
-        db.prepare("DELETE FROM github_cache WHERE expires_at <= ?").bind(now),
     ]);
 }

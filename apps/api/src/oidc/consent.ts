@@ -75,10 +75,7 @@ export class OidcConsentService {
     }
 
     /** Every OIDC consent of the agents owned by `user`, in one query. */
-    async listForOwner(user: {
-        login: string;
-        id: number;
-    }): Promise<OidcConsentRecord[]> {
+    async listForOwner(user: { id: number }): Promise<OidcConsentRecord[]> {
         const { results } = await this.db
             .prepare(
                 `SELECT c.agent_id, c.agent_uid, c.audience, c.provider,
@@ -87,7 +84,7 @@ export class OidcConsentService {
                  WHERE ${OWNED_BY_USER_SQL}
                  ORDER BY agents.token, c.granted_at`
             )
-            .bind(user.id, user.login)
+            .bind(user.id)
             .all<OidcConsentRecord>();
         return results;
     }
