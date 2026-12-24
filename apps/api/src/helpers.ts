@@ -27,7 +27,7 @@ export function isSafeRedirect(url: string): boolean {
 }
 
 /**
- * Normalize a repository identity for consent KV keys and waiter matching.
+ * Normalize a repository identity for consent keys and waiter matching.
  * GitHub repository names are case-insensitive, so consent recorded as
  * "Owner/Repo" must be found by a later request for "owner/repo".
  */

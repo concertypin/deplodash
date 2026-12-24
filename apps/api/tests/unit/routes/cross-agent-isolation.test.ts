@@ -7,7 +7,7 @@ import {
     beforeEach,
     afterEach,
 } from "vitest";
-import { jsonResponse } from "@tests/helpers";
+import { clearDb, jsonResponse } from "@tests/helpers";
 import { testClient } from "hono/testing";
 import { Hono } from "hono";
 import type { HonoEnv } from "@/types";
@@ -21,7 +21,7 @@ const BASE_ENV: HonoEnv["Bindings"] = {
     GITHUB_CLIENT_ID: "test-client",
     GITHUB_CLIENT_SECRET: "test-secret",
     CALLBACK_URL: "http://localhost:5178/callback",
-    KV: env.KV,
+    DB: env.DB,
     GITHUB_APP_ID: "123456",
     GITHUB_APP_PRIVATE_KEY:
         "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----",
@@ -52,8 +52,7 @@ describe("Cross-agent consent isolation", () => {
     });
 
     beforeEach(async () => {
-        const { keys } = await env.KV.list();
-        await Promise.all(keys.map((k) => env.KV.delete(k.name)));
+        await clearDb(env.DB);
         mockFetch = vi.fn<typeof fetch>();
         vi.stubGlobal("fetch", mockFetch);
     });
@@ -64,18 +63,18 @@ describe("Cross-agent consent isolation", () => {
 
     it("Agent A's consent does not authorize Agent B", async () => {
         await registerAgentToken(
-            BASE_ENV.KV,
+            BASE_ENV.DB,
             "agent-a-token",
             "agent-a",
             "Agent A"
         );
         await registerAgentToken(
-            BASE_ENV.KV,
+            BASE_ENV.DB,
             "agent-b-token",
             "agent-b",
             "Agent B"
         );
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         await tokenService.recordConsent("agent-a", "shared/repo", [
             "contents:read",
         ]);
@@ -84,7 +83,7 @@ describe("Cross-agent consent isolation", () => {
         const client = testClient(app, {
             ...BASE_ENV,
             GITHUB_APP_PRIVATE_KEY: pkcs8Pem,
-            KV: env.KV,
+            DB: env.DB,
         });
         const resp = await client.api.token.$post(
             { json: { repo: "shared/repo", scopes: ["contents:read"] } },
@@ -99,12 +98,12 @@ describe("Cross-agent consent isolation", () => {
 
     it("Agent A's token request succeeds with own consent", async () => {
         await registerAgentToken(
-            BASE_ENV.KV,
+            BASE_ENV.DB,
             "agent-a-token-2",
             "agent-a",
             "Agent A"
         );
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         await tokenService.recordConsent("agent-a", "owner/repo", [
             "contents:read",
         ]);
@@ -135,7 +134,7 @@ describe("Cross-agent consent isolation", () => {
         const client = testClient(app, {
             ...BASE_ENV,
             GITHUB_APP_PRIVATE_KEY: pkcs8Pem,
-            KV: env.KV,
+            DB: env.DB,
         });
         const resp = await client.api.token.$post(
             { json: { repo: "owner/repo", scopes: ["contents:read"] } },

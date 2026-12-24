@@ -1,14 +1,15 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { env } from "cloudflare:workers";
+import { clearDb, seedAgents } from "@tests/helpers";
 import { TokenService } from "@/token/service";
 
 describe("Cross-Agent Consent Boundaries (Privilege Escalation)", () => {
     let service: TokenService;
 
     beforeEach(async () => {
-        const { keys } = await env.KV.list();
-        await Promise.all(keys.map((k) => env.KV.delete(k.name)));
-        service = new TokenService(env.KV);
+        await clearDb(env.DB);
+        await seedAgents(env.DB, "alpha", "beta", "victim");
+        service = new TokenService(env.DB);
     });
 
     it("checkConsent rejects agent with no consent when another agent has consent", async () => {

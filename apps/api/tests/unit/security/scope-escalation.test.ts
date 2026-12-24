@@ -4,18 +4,18 @@ import { env } from "cloudflare:workers";
 import { consentRouter } from "@/routes/consent";
 import { sessionMiddleware } from "@/middleware";
 import type { HonoEnv } from "@/types";
-import { makeBaseEnv } from "@tests/helpers";
+import { clearDb, makeBaseEnv, seedAgents } from "@tests/helpers";
 
 const BASE_ENV: HonoEnv["Bindings"] = {
     ...makeBaseEnv(),
-    KV: env.KV,
+    DB: env.DB,
     GITHUB_TOKEN: "ghp_test_user_token",
 };
 
 describe("Direct consent scope validation", () => {
     beforeEach(async () => {
-        const { keys } = await env.KV.list();
-        await Promise.all(keys.map((key) => env.KV.delete(key.name)));
+        await clearDb(env.DB);
+        await seedAgents(env.DB, "test-agent");
         vi.stubGlobal(
             "fetch",
             vi.fn<typeof fetch>(() =>

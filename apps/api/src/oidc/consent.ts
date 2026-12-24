@@ -1,19 +1,15 @@
 /**
  * @fileoverview
- * OIDC consent records: which audiences an agent's owner approved.
+ * OIDC consent records (`oidc_consents` in D1): which audiences an agent's
+ * owner approved.
  *
- * KV key layout:
- *   oidc_consent:${agentUid}:${sha256(audience)} → OidcConsentRecord
- *
- * Keyed by the agent uid (not `agent_id`) so a consent dies with the agent
- * token: an agent re-created under the same `agent_id` gets a new uid and
- * starts with no consent.
+ * Keyed by the agent uid (not `agent_id`) and removed by a foreign key
+ * cascade, so a consent dies with the agent token: an agent re-created under
+ * the same `agent_id` gets a new uid and starts with no consent.
  */
 
-import * as z from "zod";
+import { OWNED_BY_USER_SQL } from "@/middleware/agent-auth";
 import type { ParsedAudience } from "@/oidc/audience";
-
-const PREFIX = "oidc_consent:";
 
 /**
  * Wait-notifier key for an OIDC consent. The `oidc:` prefix keeps it apart
@@ -23,102 +19,76 @@ export function oidcWaiterKey(audience: string): string {
     return `oidc:${audience}`;
 }
 
-const recordSchema = z.object({
-    agent_id: z.string().min(1),
-    agent_uid: z.string().min(1),
-    audience: z.string().min(1),
-    provider: z.literal("gcp"),
-    granted_by: z.string().min(1),
-    granted_at: z.string().min(1),
-});
-export type OidcConsentRecord = z.infer<typeof recordSchema>;
-
-async function sha256Hex(value: string): Promise<string> {
-    const digest = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(value)
-    );
-    return [...new Uint8Array(digest)]
-        .map((byte) => byte.toString(16).padStart(2, "0"))
-        .join("");
-}
-
-async function consentKey(agentUid: string, audience: string): Promise<string> {
-    return `${PREFIX}${agentUid}:${await sha256Hex(audience)}`;
-}
+export type OidcConsentRecord = {
+    agent_id: string;
+    agent_uid: string;
+    audience: string;
+    provider: "gcp";
+    granted_by: string;
+    granted_at: string;
+};
 
 export class OidcConsentService {
-    constructor(private readonly kv: KVNamespace) {}
+    constructor(private readonly db: D1Database) {}
 
     async hasConsent(agentUid: string, audience: string): Promise<boolean> {
-        const value = await this.kv.get(
-            await consentKey(agentUid, audience),
-            "json"
-        );
-        const parsed = recordSchema.safeParse(value);
-        // The hash keys the record; the stored audience must match too.
-        return (
-            parsed.success &&
-            parsed.data.agent_uid === agentUid &&
-            parsed.data.audience === audience
-        );
+        const row = await this.db
+            .prepare(
+                "SELECT 1 FROM oidc_consents WHERE agent_uid = ? AND audience = ?"
+            )
+            .bind(agentUid, audience)
+            .first();
+        return row !== null;
     }
 
+    /** Fails if the agent was revoked in the meantime (foreign key). */
     async grant(params: {
         agentId: string;
         agentUid: string;
         audience: ParsedAudience;
         grantedBy: string;
     }): Promise<void> {
-        const record: OidcConsentRecord = {
-            agent_id: params.agentId,
-            agent_uid: params.agentUid,
-            audience: params.audience.audience,
-            provider: params.audience.provider,
-            granted_by: params.grantedBy,
-            granted_at: new Date().toISOString(),
-        };
-        await this.kv.put(
-            await consentKey(params.agentUid, record.audience),
-            JSON.stringify(record)
-        );
+        await this.db
+            .prepare(
+                `INSERT OR REPLACE INTO oidc_consents
+                    (agent_uid, audience, agent_id, provider, granted_by, granted_at)
+                 VALUES (?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+                params.agentUid,
+                params.audience.audience,
+                params.agentId,
+                params.audience.provider,
+                params.grantedBy,
+                new Date().toISOString()
+            )
+            .run();
     }
 
     async revoke(agentUid: string, audience: string): Promise<void> {
-        await this.kv.delete(await consentKey(agentUid, audience));
+        await this.db
+            .prepare(
+                "DELETE FROM oidc_consents WHERE agent_uid = ? AND audience = ?"
+            )
+            .bind(agentUid, audience)
+            .run();
     }
 
-    private async listKeys(agentUid: string): Promise<string[]> {
-        const prefix = `${PREFIX}${agentUid}:`;
-        const keys: string[] = [];
-        let cursor: string | undefined;
-        do {
-            const page = await this.kv.list({
-                prefix,
-                ...(cursor ? { cursor } : {}),
-            });
-            keys.push(...page.keys.map((key) => key.name));
-            cursor = page.list_complete ? undefined : page.cursor;
-        } while (cursor);
-        return keys;
-    }
-
-    async listForAgent(agentUid: string): Promise<OidcConsentRecord[]> {
-        const records: OidcConsentRecord[] = [];
-        for (const key of await this.listKeys(agentUid)) {
-            const parsed = recordSchema.safeParse(
-                await this.kv.get(key, "json")
-            );
-            if (parsed.success && parsed.data.agent_uid === agentUid) {
-                records.push(parsed.data);
-            }
-        }
-        return records;
-    }
-
-    async revokeAll(agentUid: string): Promise<void> {
-        for (const key of await this.listKeys(agentUid)) {
-            await this.kv.delete(key);
-        }
+    /** Every OIDC consent of the agents owned by `user`, in one query. */
+    async listForOwner(user: {
+        login: string;
+        id: number;
+    }): Promise<OidcConsentRecord[]> {
+        const { results } = await this.db
+            .prepare(
+                `SELECT c.agent_id, c.agent_uid, c.audience, c.provider,
+                        c.granted_by, c.granted_at
+                 FROM oidc_consents c JOIN agents ON agents.uid = c.agent_uid
+                 WHERE ${OWNED_BY_USER_SQL}
+                 ORDER BY agents.token, c.granted_at`
+            )
+            .bind(user.id, user.login)
+            .all<OidcConsentRecord>();
+        return results;
     }
 }

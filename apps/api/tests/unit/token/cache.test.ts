@@ -1,14 +1,15 @@
 import { describe, expect, it, assert, beforeEach } from "vitest";
-import { FakeKV } from "@tests/helpers";
+import { env } from "cloudflare:workers";
+import { clearDb, seedAgents } from "@tests/helpers";
 import { TokenService } from "@/token/service";
 
 describe("TokenService — cache & requestToken", () => {
-    let kv: FakeKV;
     let service: TokenService;
 
-    beforeEach(() => {
-        kv = new FakeKV();
-        service = new TokenService(kv as unknown as KVNamespace);
+    beforeEach(async () => {
+        await clearDb(env.DB);
+        await seedAgents(env.DB, "test-agent");
+        service = new TokenService(env.DB);
     });
 
     describe("token caching", () => {

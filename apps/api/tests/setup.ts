@@ -1,14 +1,9 @@
-// oxlint-disable unicorn/no-empty-file
-// Keep it light for test setups,
-// Since all tests will slow down if this file is heavy.
+// Keep it light: this runs once per test file.
+import { applyD1Migrations, type D1Migration } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 
-/*
-// Demo code
-import { beforeEach, vi } from "vitest";
-beforeEach(() => {
-    const superDuperMockingLibrary = vi.fn(() => {
-        throw new Error("Do cool stuff!");
-    });
-    superDuperMockingLibrary.mockClear();
-});
-*/
+const { DB, TEST_MIGRATIONS } = env as unknown as {
+    DB: D1Database;
+    TEST_MIGRATIONS: D1Migration[];
+};
+await applyD1Migrations(DB, TEST_MIGRATIONS);

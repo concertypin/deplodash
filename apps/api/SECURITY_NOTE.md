@@ -9,7 +9,7 @@ findings that are not bugs — for future reviewers and agents.
 
 **Status**: Intentional.
 
-Agent tokens are opaque strings stored in KV without an expiry mechanism.
+Agent tokens are opaque strings stored in D1 without an expiry mechanism.
 They remain valid until explicitly revoked via the user dashboard or CLI.
 
 The `granted_by` field (GitHub login of the user who approved) is now also
@@ -39,7 +39,7 @@ the approver's repository or organization authority, and performs approved
 private repository creation only for `create-if-missing`. A GitHub 422 name
 conflict is treated as success only after repository existence is rechecked.
 
-Approved scopes are stored as reusable, expiring KV consent records. Repeating
+Approved scopes are stored as reusable, expiring D1 consent records. Repeating
 the same direct consent submission is safe and does not consume one-time state.
 The dashboard filters records by `granted_by` and supports explicit revocation.
 
@@ -54,7 +54,7 @@ by ownership check: only the user who created the token (`created_by`) can
 revoke it. Cross-user revocation returns 403.
 
 The CLI script (`scripts/agent-token-manager.ts`) can still bypass ownership
-for emergency revocation by an operator with KV access.
+for emergency revocation by an operator with D1 access.
 
 Cloudflare Workers logs capture HTTP-level request metadata for audit.
 
@@ -94,14 +94,22 @@ All GitHub API response bodies have been removed from thrown errors in
 block uses a `KNOWN_SAFE_ERRORS` allowlist: matching messages pass through,
 everything else is replaced with a generic fallback.
 
-## KV List Pagination Gaps (src/middleware/agent-auth.ts, src/token-service.ts)
+## Storage in D1 (migrations/, src/db.ts)
 
-**Status**: Technical debt. Tracked in AGENTS.md.
+**Status**: Current design (replaced Workers KV, which cached reads for up to
+about a minute and listed at most 1000 keys per page).
 
-`listAgentTokens()` and `listConsents()` do not handle `kv.list()` cursor-based
-pagination (max 1000 keys per page). At current deployment scale this is not
-a functional issue. Should be fixed before the repository grows beyond 1000
-agent tokens or consent records.
+- Queries always reach the D1 primary, so revoking an agent token or a consent
+  applies to the very next request. Enabling read replication would undo this.
+- `agent_id` is unique in the database, not only checked by the dashboard.
+- Agent tokens are stored in plain text because the dashboard shows them again.
+  Anyone with D1 access to the account can read them, as was the case with KV.
+- An `agent_id` is a name anyone can register once it is free. Consents and
+  cached tokens therefore reference the agent and are deleted with it, and a
+  consent cannot be recorded for an agent that does not exist. Under KV,
+  repository consents outlived the agent, so another user who registered the
+  same `agent_id` inherited them. The KV migration drops
+  consents that are older than the agent they would go to.
 
 ---
 

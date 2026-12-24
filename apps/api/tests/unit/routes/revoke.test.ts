@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { TEST_SECRET, contains } from "@tests/helpers";
+import { clearDb, TEST_SECRET, contains, seedAgents } from "@tests/helpers";
 import { Hono } from "hono";
 import type { HonoEnv } from "@/types";
 import { consentRouter } from "@/routes/consent";
@@ -12,7 +12,7 @@ const BASE_ENV: HonoEnv["Bindings"] = {
     GITHUB_CLIENT_ID: "test-client",
     GITHUB_CLIENT_SECRET: "test-secret",
     CALLBACK_URL: "http://localhost:5178/callback",
-    KV: env.KV,
+    DB: env.DB,
     GITHUB_APP_ID: "123456",
     GITHUB_APP_PRIVATE_KEY:
         "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----",
@@ -22,8 +22,8 @@ describe("POST /api/consent/revoke", () => {
     let mockFetch: ReturnType<typeof vi.fn<typeof fetch>>;
 
     beforeEach(async () => {
-        const { keys } = await env.KV.list();
-        await Promise.all(keys.map((k) => env.KV.delete(k.name)));
+        await clearDb(env.DB);
+        await seedAgents(env.DB, "test-agent");
         mockFetch = vi.fn<typeof fetch>();
         mockFetch.mockResolvedValue(
             Response.json({
@@ -41,7 +41,7 @@ describe("POST /api/consent/revoke", () => {
     });
 
     it("revokes consent and returns status ok", async () => {
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         await tokenService.recordConsent("test-agent", "owner/repo", [
             "contents:read",
         ]);
@@ -78,7 +78,7 @@ describe("POST /api/consent/revoke", () => {
 
     it("returns 500 when revoking fails", async () => {
         vi.spyOn(TokenService.prototype, "revokeConsent").mockRejectedValue(
-            new Error("KV delete failed")
+            new Error("D1 delete failed")
         );
         const authEnv: HonoEnv["Bindings"] = {
             ...BASE_ENV,

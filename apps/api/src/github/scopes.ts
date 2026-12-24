@@ -288,7 +288,7 @@ export function permissionsFromScopes(
 }
 
 /**
- * Hash a scope array for use as a KV key.
+ * Hash a scope array for use as a storage key.
  * Returns a 16-char base64url-encoded SHA-256 digest of the sorted, joined scopes.
  */
 export async function hashScopes(scopes: string[]): Promise<string> {

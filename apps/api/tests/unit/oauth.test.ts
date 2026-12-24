@@ -14,7 +14,7 @@ const BASE_ENV: HonoEnv["Bindings"] = {
     GITHUB_CLIENT_ID: "test-client",
     GITHUB_CLIENT_SECRET: "test-secret",
     CALLBACK_URL: "http://localhost:5178/callback",
-    KV: env.KV,
+    DB: env.DB,
 } as HonoEnv["Bindings"];
 
 beforeEach(() => {

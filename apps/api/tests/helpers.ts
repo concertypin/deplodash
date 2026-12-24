@@ -1,82 +1,15 @@
 /**
  * Shared test helpers for Deplodash tests.
  *
- * Note: KV is NOT mocked here — use `import { env } from "cloudflare:workers"`
- * in test files to access the real in-memory KV provided by the test pool
- * (configured via wrangler.jsonc's `kv_namespaces` binding).
+ * Note: D1 is NOT mocked here — use `import { env } from "cloudflare:workers"`
+ * in test files to access the real local D1 provided by the test pool
+ * (configured via wrangler.jsonc, migrated by tests/setup.ts).
  */
 
+import { env } from "cloudflare:workers";
 import { assert, expect, vi } from "vitest";
+import type { OidcConsentRecord } from "@/oidc/consent";
 import type { HonoEnv } from "@/types";
-
-// ─── In-memory KV mock ─────────────────────────────────────────────────────
-/**
- * Lightweight in-memory `KVNamespace` implementation for fast unit tests.
- * Replaces `import { env } from "cloudflare:workers"` → `env.KV`,
- * avoiding per-file Worker isolate overhead.
- */
-export class FakeKV {
-    private store = new Map<string, string>();
-
-    async get(key: string): Promise<string | null>;
-    async get(key: string, type: "text"): Promise<string | null>;
-    async get<ExpectedValue = unknown>(
-        key: string,
-        type: "json"
-    ): Promise<ExpectedValue | null>;
-    get(key: string, _type?: "text" | "json"): Promise<string | null> {
-        const value = this.store.get(key) ?? null;
-        if (_type === "json")
-            return Promise.resolve(value ? JSON.parse(value) : null);
-        return Promise.resolve(value ?? null);
-    }
-
-    put(
-        key: string,
-        value: string | ArrayBuffer | ArrayBufferView | ReadableStream,
-        _options?: KVNamespacePutOptions
-    ): Promise<void> {
-        this.store.set(key, typeof value === "string" ? value : "[binary]");
-        return Promise.resolve();
-    }
-
-    delete(key: string): Promise<void> {
-        this.store.delete(key);
-        return Promise.resolve();
-    }
-
-    getWithMetadata(
-        key: string
-    ): Promise<{ value: string | null; metadata: null; cacheStatus: null }> {
-        const value = this.store.get(key) ?? null;
-        return Promise.resolve({ value, metadata: null, cacheStatus: null });
-    }
-
-    list(options?: KVNamespaceListOptions): Promise<{
-        keys: Array<{ name: string }>;
-        list_complete: true;
-        cacheStatus: null;
-    }> {
-        const prefix = options?.prefix ?? "";
-        const keys: Array<{ name: string }> = [];
-        for (const name of this.store.keys()) {
-            if (name.startsWith(prefix)) {
-                keys.push({ name });
-            }
-        }
-        keys.sort((a, b) => a.name.localeCompare(b.name));
-        return Promise.resolve({
-            keys,
-            list_complete: true,
-            cacheStatus: null,
-        });
-    }
-
-    /** Clear all keys — useful in beforeEach for isolation. */
-    clear(): void {
-        this.store.clear();
-    }
-}
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -86,9 +19,8 @@ export const TEST_SECRET = "test-secret-1234567890123456";
 /**
  * Minimal test bindings factory.
  *
- * Override any binding via the `overrides` param. KV is sourced from
- * `cloudflare:workers` env by default — each test file must supply its own
- * `import { env } from "cloudflare:workers"` and pass `env.KV` if needed.
+ * Override any binding via the `overrides` param. The default DB throws — each test file must supply its own
+ * `import { env } from "cloudflare:workers"` and pass `env.DB` if needed.
  *
  * @example
  * ```ts
@@ -103,11 +35,11 @@ export function makeBaseEnv(
         GITHUB_CLIENT_ID: "test-client",
         GITHUB_CLIENT_SECRET: "test-secret",
         CALLBACK_URL: "http://localhost:5178/callback",
-        KV: new Proxy({} as KVNamespace, {
+        DB: new Proxy({} as D1Database, {
             get() {
                 throw new Error(
-                    "KV access attempted in base env." +
-                        "Assign a real KV instance to env.KV in your test setup."
+                    "D1 access attempted in base env. " +
+                        "Assign env.DB from cloudflare:workers in your test setup."
                 );
             },
         }),
@@ -134,13 +66,117 @@ export function jsonResponse(data: unknown, status = 200): Response {
 }
 
 /**
- * Delete all keys in the given KV namespace.
- * Call in beforeEach to give each test a clean slate.
+ * Empty every table. Call in beforeEach to give each test a clean slate.
+ * Deleting `agents` also deletes consents and cached tokens (cascade).
  */
-export async function clearKV(kv: KVNamespace): Promise<void> {
-    const { keys } = await kv.list();
-    if (keys.length > 0) {
-        await Promise.all(keys.map((k) => kv.delete(k.name)));
+export async function clearDb(db: D1Database): Promise<void> {
+    await db.batch(
+        ["agents", "github_cache"].map((table) =>
+            db.prepare(`DELETE FROM ${table}`)
+        )
+    );
+}
+
+/**
+ * Insert an agent row directly, for records registerAgentToken never writes
+ * (e.g. agents that predate OIDC support and have no uid).
+ */
+export async function insertAgent(
+    db: D1Database,
+    agent: {
+        token: string;
+        agent_id: string;
+        created_by?: string;
+        created_by_id?: number;
+        uid?: string;
+    }
+): Promise<void> {
+    await db
+        .prepare(
+            `INSERT INTO agents (token, agent_id, label, created_at, created_by, created_by_id, uid)
+             VALUES (?1, ?2, ?2, '2026-01-01T00:00:00.000Z', ?3, ?4, ?5)`
+        )
+        .bind(
+            agent.token,
+            agent.agent_id,
+            agent.created_by ?? null,
+            agent.created_by_id ?? null,
+            agent.uid ?? null
+        )
+        .run();
+}
+
+/**
+ * Wrap a D1 database to count round trips: every executed statement is one,
+ * and so is a whole `batch()`. Use it to pin that a request does not issue one
+ * query per row (N+1).
+ */
+export function countRoundTrips(db: D1Database): {
+    db: D1Database;
+    count: () => number;
+} {
+    let count = 0;
+    const originals = new WeakMap<D1PreparedStatement, D1PreparedStatement>();
+
+    function wrap(statement: D1PreparedStatement): D1PreparedStatement {
+        const proxy = new Proxy(statement, {
+            get(target, key) {
+                if (key === "bind") {
+                    return (...values: unknown[]) =>
+                        wrap(target.bind(...values));
+                }
+                const value: unknown = Reflect.get(target, key);
+                if (typeof value !== "function") return value;
+                return (...args: unknown[]): unknown => {
+                    count++;
+                    return Reflect.apply(value, target, args);
+                };
+            },
+        });
+        originals.set(proxy, statement);
+        return proxy;
+    }
+
+    const counted = new Proxy(db, {
+        get(target, key) {
+            if (key === "prepare") {
+                return (sql: string) => wrap(target.prepare(sql));
+            }
+            if (key === "batch") {
+                return (statements: D1PreparedStatement[]) => {
+                    count++;
+                    return target.batch(
+                        statements.map((s) => originals.get(s) ?? s)
+                    );
+                };
+            }
+            // Queries of a session would go uncounted, and src/db.ts rules
+            // sessions out anyway.
+            throw new Error(`countRoundTrips does not support ${String(key)}`);
+        },
+    });
+    return { db: counted, count: () => count };
+}
+
+/** The stored OIDC consents of an agent, whoever owns it. */
+export async function listOidcConsents(
+    agentUid: string
+): Promise<OidcConsentRecord[]> {
+    const { results } = await env.DB.prepare(
+        "SELECT * FROM oidc_consents WHERE agent_uid = ?"
+    )
+        .bind(agentUid)
+        .all<OidcConsentRecord>();
+    return results;
+}
+
+/** Register bare agents, which consents and cached tokens must reference. */
+export async function seedAgents(
+    db: D1Database,
+    ...agentIds: string[]
+): Promise<void> {
+    for (const id of agentIds) {
+        await insertAgent(db, { token: `seed-${id}`, agent_id: id });
     }
 }
 
@@ -170,22 +206,22 @@ export async function generateTestKeyPair(): Promise<{
 }
 
 /**
- * KVNamespace proxy that throws on any property access.
+ * D1Database proxy that throws on any property access.
  *
  * Use in `it.concurrent` tests to guarantee they never accidentally read
- * or write KV — a concurrent test touching KV would cause data races with
+ * or write D1 — a concurrent test touching D1 would cause data races with
  * other concurrent tests sharing the same Worker isolate.
  *
  * @example
  * ```ts
- * const env: HonoEnv["Bindings"] = { ...BASE_ENV, KV: THROWING_KV };
+ * const env: HonoEnv["Bindings"] = { ...BASE_ENV, DB: THROWING_DB };
  * ```
  */
-export const THROWING_KV = new Proxy({} as KVNamespace, {
+export const THROWING_DB = new Proxy({} as D1Database, {
     get() {
         throw new Error(
-            "Concurrent test attempted KV access — " +
-                "move this test to a non-concurrent describe block (KV is not isolated per test)."
+            "Concurrent test attempted D1 access — " +
+                "move this test to a non-concurrent describe block (D1 is not isolated per test)."
         );
     },
 });

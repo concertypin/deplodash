@@ -34,12 +34,17 @@
             "GITHUB_APP_PRIVATE_KEY"
         ]
     },
-    "kv_namespaces": [
+    "d1_databases": [
         {
-            "binding": "KV",
-            "id": "96e64895db814394b2b7973168ae9cd5"
+            "binding": "DB",
+            "database_name": "deplodash",
+            "database_id": "41a17913-9cfd-466a-abdb-f18233a5283b",
+            "migrations_dir": "migrations"
         }
     ],
+    "triggers": {
+        "crons": ["17 19 * * *"]
+    },
     "ratelimits": [
         {
             "name": "TOKEN_RATE_LIMITER",

@@ -31,6 +31,9 @@ jobs:
       - name: Run credential helper tests
         run: pnpm --filter @deplodash/api run test:credential
 
+      - name: Run KV to D1 migration tests
+        run: pnpm --filter @deplodash/api run test:migration
+
       - name: Update Coverage Status
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && always() }}
         uses: concertypin/action/report-vitest-coverage@master

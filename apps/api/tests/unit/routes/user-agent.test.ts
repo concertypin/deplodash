@@ -5,6 +5,7 @@ import type { HonoEnv } from "@/types";
 import { userRouter } from "@/routes/user";
 import { registerAgentToken, verifyAgentToken } from "@/middleware/agent-auth";
 import { env } from "cloudflare:workers";
+import { clearDb } from "@tests/helpers";
 
 const tokenItemSchema = z.object({
     token: z.string(),
@@ -34,7 +35,7 @@ const BASE_ENV: HonoEnv["Bindings"] = {
     GITHUB_CLIENT_ID: "test-client",
     GITHUB_CLIENT_SECRET: "test-secret",
     CALLBACK_URL: "http://localhost:5178/callback",
-    KV: env.KV,
+    DB: env.DB,
     GITHUB_APP_ID: "123456",
     GITHUB_APP_PRIVATE_KEY:
         "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----",
@@ -54,8 +55,7 @@ describe("User agent token management", () => {
     let mockFetch: ReturnType<typeof vi.fn<typeof fetch>>;
 
     beforeEach(async () => {
-        const { keys } = await env.KV.list();
-        await Promise.all(keys.map((k) => env.KV.delete(k.name)));
+        await clearDb(env.DB);
 
         mockFetch = vi.fn<typeof fetch>();
         mockFetch.mockResolvedValue(
@@ -98,21 +98,21 @@ describe("User agent token management", () => {
 
         it("returns only the user's own tokens", async () => {
             await registerAgentToken(
-                env.KV,
+                env.DB,
                 "user-token-1",
                 "agent-alpha",
                 "Agent Alpha",
                 "testuser"
             );
             await registerAgentToken(
-                env.KV,
+                env.DB,
                 "user-token-2",
                 "agent-beta",
                 "Agent Beta",
                 "anotheruser"
             );
             await registerAgentToken(
-                env.KV,
+                env.DB,
                 "user-token-3",
                 "agent-gamma",
                 undefined,
@@ -178,7 +178,7 @@ describe("User agent token management", () => {
             expect(body.info.label).toBe("My New Agent");
             expect(body.info.created_by).toBe("testuser");
 
-            const verified = await verifyAgentToken(env.KV, body.token);
+            const verified = await verifyAgentToken(env.DB, body.token);
             expect(verified).not.toBeNull();
             expect(verified!.agent_id).toBe("new-agent");
             expect(verified!.created_by).toBe("testuser");
@@ -202,7 +202,7 @@ describe("User agent token management", () => {
 
         it("rejects duplicate agent_id across users", async () => {
             await registerAgentToken(
-                env.KV,
+                env.DB,
                 "existing-owner-token",
                 "shared-agent",
                 "Existing Agent",
@@ -258,7 +258,7 @@ describe("User agent token management", () => {
 
         it("revokes user's own token", async () => {
             await registerAgentToken(
-                env.KV,
+                env.DB,
                 "token-to-revoke",
                 "revocable-agent",
                 "Revocable",
@@ -279,13 +279,13 @@ describe("User agent token management", () => {
             const body = await resp.json();
             expect(body).toEqual({ status: "ok" });
 
-            const verified = await verifyAgentToken(env.KV, "token-to-revoke");
+            const verified = await verifyAgentToken(env.DB, "token-to-revoke");
             expect(verified).toBeNull();
         });
 
         it("returns 403 when trying to revoke another user's token", async () => {
             await registerAgentToken(
-                env.KV,
+                env.DB,
                 "other-user-token",
                 "other-agent",
                 "Other",
@@ -304,7 +304,7 @@ describe("User agent token management", () => {
             );
             expect(resp.status).toBe(403);
 
-            const verified = await verifyAgentToken(env.KV, "other-user-token");
+            const verified = await verifyAgentToken(env.DB, "other-user-token");
             expect(verified).not.toBeNull();
         });
 

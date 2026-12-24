@@ -1,14 +1,15 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { env } from "cloudflare:workers";
+import { clearDb, seedAgents } from "@tests/helpers";
 import { TokenService } from "@/token/service";
 
 describe("Token Cache Cross-Agent Isolation", () => {
     let service: TokenService;
 
     beforeEach(async () => {
-        const { keys } = await env.KV.list();
-        await Promise.all(keys.map((k) => env.KV.delete(k.name)));
-        service = new TokenService(env.KV);
+        await clearDb(env.DB);
+        await seedAgents(env.DB, "agent-a");
+        service = new TokenService(env.DB);
     });
 
     it("getCachedToken returns null for agent that did not cache the token", async () => {

@@ -142,8 +142,8 @@ export const tokenRouter = new Hono<HonoEnv>().post(
         }
 
         try {
-            const gh = new GitHubApp(appId, privateKey, c.env.KV);
-            const tokenService = new TokenService(c.env.KV);
+            const gh = new GitHubApp(appId, privateKey, c.env.DB);
+            const tokenService = new TokenService(c.env.DB);
             const agentId = c.get("agent_id")!;
 
             // Rate limiting — per-agent throttle to protect GitHub API quota
@@ -342,7 +342,7 @@ tokenRouter.on(
         if (await isRateLimited(c.env.TOKEN_RATE_LIMITER, `repo:${agentId}`)) {
             return c.json({ error: "Rate limited. Try again later." }, 429);
         }
-        const tokenService = new TokenService(c.env.KV);
+        const tokenService = new TokenService(c.env.DB);
 
         // First check if consent is already granted. Any approved subset of
         // the requested scopes counts (findConsentScopes returns the approved

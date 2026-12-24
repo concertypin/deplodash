@@ -1,101 +1,95 @@
 /**
- * Agent authentication middleware — Bearer token verification against Cloudflare KV.
+ * Agent authentication middleware — Bearer token verification against D1.
  *
- * Agent tokens are pre-provisioned strings stored in KV under:
- *   agent_tokens:${token} → { agent_id, label, created_at, created_by?, created_by_id?, uid? }
+ * Agent tokens are pre-provisioned strings stored in the `agents` table.
  *
  * `uid` is a random, immutable identifier used as the OIDC `sub`. It lives
  * in the token record on purpose: revoking the token deletes the uid with it,
  * so an agent re-created under the same `agent_id` (by anyone, or through the
  * CLI) never inherits a relying party's trust or an OIDC consent.
  *
- * This is NOT JWT — just a KV lookup. Simple, revocable, no expiry.
+ * This is NOT JWT — just a lookup. Simple, revocable, no expiry.
  */
 
 import type { MiddlewareHandler } from "hono";
 import type { HonoEnv, AgentInfo } from "@/types";
-import { z } from "zod";
 import { randomBytes } from "@/crypto";
+import { DuplicateAgentIdError } from "@/errors";
 
-/** KV key prefix for agent tokens. */
-const AGENT_PREFIX = "agent_tokens:";
-
-/** Reverse index `agent_uid:${uid}` → token, so consent checks avoid a full scan. */
-const UID_INDEX_PREFIX = "agent_uid:";
-
-/**
- * Runtime schema for AgentInfo stored in KV.
- */
-const agentInfoSchema = z.object({
-    agent_id: z.string(),
-    label: z.string(),
-    created_at: z.string(),
-    created_by: z.string().optional(),
-    created_by_id: z.number().int().optional(),
-    uid: z
-        .string()
-        .regex(/^[A-Za-z0-9_-]{22}$/)
-        .optional(),
-});
+type AgentRow = {
+    token: string;
+    agent_id: string;
+    label: string;
+    created_at: string;
+    created_by: string | null;
+    created_by_id: number | null;
+    uid: string | null;
+};
 
 /** Random 128-bit agent uid, base64url (22 chars). */
 export function generateAgentUid(): string {
     return randomBytes(16);
 }
 
-/** Convert a Zod-parsed token value to AgentInfo. */
-function toAgentInfo(data: z.infer<typeof agentInfoSchema>): AgentInfo {
+function toAgentInfo(row: AgentRow): AgentInfo {
     return {
-        agent_id: data.agent_id,
-        label: data.label,
-        created_at: data.created_at,
-        ...(data.created_by ? { created_by: data.created_by } : {}),
-        ...(data.created_by_id !== undefined
-            ? { created_by_id: data.created_by_id }
+        agent_id: row.agent_id,
+        label: row.label,
+        created_at: row.created_at,
+        ...(row.created_by ? { created_by: row.created_by } : {}),
+        ...(row.created_by_id !== null
+            ? { created_by_id: row.created_by_id }
             : {}),
-        ...(data.uid ? { uid: data.uid } : {}),
+        ...(row.uid ? { uid: row.uid } : {}),
     };
 }
 
 /**
- * Verify a bearer token against Cloudflare KV.
- * Returns the agent info or null if invalid / malformed.
+ * Verify a bearer token. Returns the agent info or null if unknown.
  */
 export async function verifyAgentToken(
-    kv: KVNamespace,
+    db: D1Database,
     token: string
 ): Promise<AgentInfo | null> {
-    const key = `${AGENT_PREFIX}${token}`;
-    const value = await kv.get(key, "json");
-    if (!value) return null;
-    const parsed = agentInfoSchema.safeParse(value);
-    if (!parsed.success) return null;
-    return toAgentInfo(parsed.data);
+    const row = await db
+        .prepare("SELECT * FROM agents WHERE token = ?")
+        .bind(token)
+        .first<AgentRow>();
+    return row && toAgentInfo(row);
 }
 
 /**
- * Register a new agent token in KV.
+ * Register a new agent token.
+ * Throws DuplicateAgentIdError when `agentId` is already taken.
  */
 export async function registerAgentToken(
-    kv: KVNamespace,
+    db: D1Database,
     token: string,
     agentId: string,
     label?: string,
     createdBy?: string,
     createdById?: number
 ): Promise<AgentInfo> {
-    const key = `${AGENT_PREFIX}${token}`;
-    const info: AgentInfo = {
-        agent_id: agentId,
-        label: label ?? agentId,
-        created_at: new Date().toISOString(),
-        ...(createdBy ? { created_by: createdBy } : {}),
-        ...(createdById !== undefined ? { created_by_id: createdById } : {}),
-        uid: generateAgentUid(),
-    };
-    await kv.put(key, JSON.stringify(info));
-    await kv.put(`${UID_INDEX_PREFIX}${info.uid}`, token);
-    return info;
+    const row = await db
+        .prepare(
+            `INSERT INTO agents
+                (token, agent_id, label, created_at, created_by, created_by_id, uid)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (agent_id) DO NOTHING
+             RETURNING *`
+        )
+        .bind(
+            token,
+            agentId,
+            label ?? agentId,
+            new Date().toISOString(),
+            createdBy || null,
+            createdById ?? null,
+            generateAgentUid()
+        )
+        .first<AgentRow>();
+    if (!row) throw new DuplicateAgentIdError();
+    return toAgentInfo(row);
 }
 
 /**
@@ -112,14 +106,20 @@ export function isAgentOwner(
 }
 
 /**
+ * `isAgentOwner` as a SQL condition on `agents`, so that listing does not
+ * load other users' tokens. Bind the user's id as ?1 and login as ?2.
+ */
+export const OWNED_BY_USER_SQL =
+    "(agents.created_by_id = ?1 OR (agents.created_by_id IS NULL AND agents.created_by = ?2))";
+
+/**
  * Whether `user` may change the agent's OIDC access. Stricter than
  * `isAgentOwner`: only agents with a uid and a recorded owner id qualify.
  *
  * Records created before OIDC support (no uid, maybe no id) are not
- * upgraded at runtime on purpose. KV reads are cached per location for up
- * to ~60 s, so rewriting `agent_tokens:*` from a request could resurrect a
- * token revoked elsewhere, and a backfilled uid could differ between
- * locations. Such agents need a new token from the dashboard instead.
+ * upgraded at runtime on purpose: without a recorded id, their owner is only
+ * known by a renameable login. Such agents need a new token from the
+ * dashboard instead.
  */
 export function isOidcOwner(
     info: AgentInfo,
@@ -132,72 +132,55 @@ export function isOidcOwner(
     );
 }
 
-/** Find a live agent token record by its uid via the reverse index. */
+/** Token of the agent currently registered under `agentId`, if any. */
+export async function findAgentToken(
+    db: D1Database,
+    agentId: string
+): Promise<string | null> {
+    return await db
+        .prepare("SELECT token FROM agents WHERE agent_id = ?")
+        .bind(agentId)
+        .first<string>("token");
+}
+
+/** Find an agent token record by its uid. */
 export async function findAgentByUid(
-    kv: KVNamespace,
+    db: D1Database,
     uid: string
 ): Promise<{ token: string; info: AgentInfo } | null> {
-    const token = await kv.get(`${UID_INDEX_PREFIX}${uid}`);
-    if (!token) return null;
-    const info = await verifyAgentToken(kv, token);
-    // The index can outlive the token (e.g. revoked through the CLI).
-    if (!info || info.uid !== uid) return null;
-    return { token, info };
-}
-
-/** Delete the reverse index entry for a revoked agent's uid. */
-export async function deleteAgentUidIndex(
-    kv: KVNamespace,
-    uid: string
-): Promise<void> {
-    await kv.delete(`${UID_INDEX_PREFIX}${uid}`);
+    const row = await db
+        .prepare("SELECT * FROM agents WHERE uid = ?")
+        .bind(uid)
+        .first<AgentRow>();
+    return row && { token: row.token, info: toAgentInfo(row) };
 }
 
 /**
- * Revoke an agent token.
+ * Revoke an agent token. Its consents, OIDC consents and cached tokens are
+ * deleted with it (cascade), so whoever registers the agent_id next starts
+ * without access.
  */
 export async function revokeAgentToken(
-    kv: KVNamespace,
+    db: D1Database,
     token: string
 ): Promise<void> {
-    const key = `${AGENT_PREFIX}${token}`;
-    await kv.delete(key);
+    await db.prepare("DELETE FROM agents WHERE token = ?").bind(token).run();
 }
 
 /**
- * List all registered agent tokens by scanning KV.
- *
- * Note: KV list is eventually consistent and may be expensive for large datasets.
- * Follows the cursor: kv.list() returns at most 1000 keys per page.
+ * List the agent tokens owned by `user` (see `isAgentOwner`).
  */
 export async function listAgentTokens(
-    kv: KVNamespace,
-    /** Keys per `kv.list()` page; KV's default (1000) when omitted. */
-    pageSize?: number
+    db: D1Database,
+    user: { login: string; id: number }
 ): Promise<Array<{ token: string; info: AgentInfo }>> {
-    const names: string[] = [];
-    let cursor: string | undefined;
-    do {
-        const page = await kv.list({
-            prefix: AGENT_PREFIX,
-            ...(pageSize ? { limit: pageSize } : {}),
-            ...(cursor ? { cursor } : {}),
-        });
-        names.push(...page.keys.map((key) => key.name));
-        cursor = page.list_complete ? undefined : page.cursor;
-    } while (cursor);
-    const result: Array<{ token: string; info: AgentInfo }> = [];
-    for (const name of names) {
-        const token = name.slice(AGENT_PREFIX.length);
-        const value = await kv.get(name, "json");
-        if (value) {
-            const parsed = agentInfoSchema.safeParse(value);
-            if (parsed.success) {
-                result.push({ token, info: toAgentInfo(parsed.data) });
-            }
-        }
-    }
-    return result;
+    const { results } = await db
+        .prepare(
+            `SELECT * FROM agents WHERE ${OWNED_BY_USER_SQL} ORDER BY token`
+        )
+        .bind(user.id, user.login)
+        .all<AgentRow>();
+    return results.map((row) => ({ token: row.token, info: toAgentInfo(row) }));
 }
 
 // ─── Hono middleware ─────────────────────────────────────────────────────────
@@ -214,7 +197,7 @@ function extractBearerToken(authHeader: string | undefined): string | null {
 
 /**
  * Hono middleware that validates the Bearer token from the Authorization header
- * against the agent tokens stored in KV.
+ * against the agent tokens stored in D1.
  *
  * On success, sets `c.set("agent_id", agentInfo.agent_id)`.
  * On failure, returns 401.
@@ -230,7 +213,7 @@ export function agentAuthMiddleware(): MiddlewareHandler<HonoEnv> {
             );
         }
 
-        const agentInfo = await verifyAgentToken(c.env.KV, token);
+        const agentInfo = await verifyAgentToken(c.env.DB, token);
         if (!agentInfo) {
             return c.json({ error: "Invalid agent token" }, 401);
         }

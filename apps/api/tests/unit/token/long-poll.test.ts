@@ -111,7 +111,7 @@ describe("waitForApproval", () => {
             check: () => {
                 calls++;
                 return calls === 1
-                    ? Promise.reject(new Error("KV unavailable"))
+                    ? Promise.reject(new Error("D1 unavailable"))
                     : Promise.resolve(true);
             },
             subscribe: subscription().subscribe,

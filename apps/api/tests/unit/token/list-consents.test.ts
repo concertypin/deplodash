@@ -1,14 +1,15 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { FakeKV } from "@tests/helpers";
+import { env } from "cloudflare:workers";
+import { clearDb, seedAgents } from "@tests/helpers";
 import { TokenService } from "@/token/service";
 
 describe("TokenService — listConsents", () => {
-    let kv: FakeKV;
     let service: TokenService;
 
-    beforeEach(() => {
-        kv = new FakeKV();
-        service = new TokenService(kv as unknown as KVNamespace);
+    beforeEach(async () => {
+        await clearDb(env.DB);
+        await seedAgents(env.DB, "agent-a", "agent-b", "agent-c", "test-agent");
+        service = new TokenService(env.DB);
     });
 
     it("returns empty array when no consents exist", async () => {
@@ -84,32 +85,6 @@ describe("TokenService — listConsents", () => {
         expect(consents).toHaveLength(2);
         expect(consents[0]!.repo).toBe("new/repo");
         expect(consents[1]!.repo).toBe("old/repo");
-    });
-
-    it("handles old-format consent records without repo/scopes fields", async () => {
-        await kv.put(
-            "consent:legacy/repo:abc123",
-            JSON.stringify({ granted_at: "2026-01-01T00:00:00Z" })
-        );
-        await service.recordConsent("test-agent", "new/repo", [
-            "contents:read",
-        ]);
-        const consents = await service.listConsents();
-        expect(consents).toHaveLength(1);
-        expect(consents[0]!.repo).toBe("new/repo");
-    });
-
-    it("skips consent records with missing required fields", async () => {
-        await kv.put(
-            "consent:orphan:hash1",
-            JSON.stringify({ some_other_field: true })
-        );
-        await service.recordConsent("test-agent", "valid/repo", [
-            "contents:read",
-        ]);
-        const consents = await service.listConsents();
-        expect(consents).toHaveLength(1);
-        expect(consents[0]!.repo).toBe("valid/repo");
     });
 
     describe("with grantedBy filter", () => {

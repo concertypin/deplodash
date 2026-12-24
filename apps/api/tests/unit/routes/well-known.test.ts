@@ -5,7 +5,7 @@ import app from "@/index";
 import { resetKeyCache } from "@/crypto";
 import { resetOidcSignerCache } from "@/oidc/signer";
 import { jwkThumbprint } from "@/oidc/jwk";
-import { THROWING_KV, generateTestKeyPair, makeBaseEnv } from "@tests/helpers";
+import { THROWING_DB, generateTestKeyPair, makeBaseEnv } from "@tests/helpers";
 
 const ISSUER = "https://deplodash.euroka.moe";
 
@@ -57,7 +57,7 @@ describe("GET /.well-known/* (feature off)", () => {
         ["no issuer or key", {}],
         ["issuer without key", { OIDC_ISSUER: ISSUER }],
     ])("returns 404 with %s", async (_label, overrides) => {
-        const env = makeBaseEnv({ KV: THROWING_KV, ...overrides });
+        const env = makeBaseEnv({ DB: THROWING_DB, ...overrides });
         for (const path of [
             "/.well-known/openid-configuration",
             "/.well-known/jwks.json",
@@ -74,7 +74,7 @@ describe("GET /.well-known/* (feature off)", () => {
 describe("GET /.well-known/openid-configuration", () => {
     it("serves a cacheable discovery document for the issuer", async () => {
         const env = makeBaseEnv({
-            KV: THROWING_KV,
+            DB: THROWING_DB,
             OIDC_ISSUER: ISSUER,
             OIDC_SIGNING_KEY: signingKey,
         });
@@ -97,7 +97,7 @@ describe("GET /.well-known/openid-configuration", () => {
 describe("GET /.well-known/jwks.json", () => {
     it("publishes the signing key's public half only", async () => {
         const env = makeBaseEnv({
-            KV: THROWING_KV,
+            DB: THROWING_DB,
             OIDC_ISSUER: ISSUER,
             OIDC_SIGNING_KEY: signingKey,
         });
@@ -114,7 +114,7 @@ describe("GET /.well-known/jwks.json", () => {
                 await request(
                     "/.well-known/jwks.json",
                     makeBaseEnv({
-                        KV: THROWING_KV,
+                        DB: THROWING_DB,
                         OIDC_ISSUER: ISSUER,
                         OIDC_SIGNING_KEY: signingKey,
                     })
@@ -124,7 +124,7 @@ describe("GET /.well-known/jwks.json", () => {
         const active = first.keys[0]!;
 
         const env = makeBaseEnv({
-            KV: THROWING_KV,
+            DB: THROWING_DB,
             OIDC_ISSUER: ISSUER,
             OIDC_SIGNING_KEY: signingKey,
             OIDC_ADDITIONAL_JWKS: JSON.stringify({
@@ -146,7 +146,7 @@ describe("GET /.well-known/jwks.json", () => {
 
     it("returns 503 without key material when the rotation set is invalid", async () => {
         const env = makeBaseEnv({
-            KV: THROWING_KV,
+            DB: THROWING_DB,
             OIDC_ISSUER: ISSUER,
             OIDC_SIGNING_KEY: signingKey,
             OIDC_ADDITIONAL_JWKS: JSON.stringify({
@@ -160,7 +160,7 @@ describe("GET /.well-known/jwks.json", () => {
 
     it("returns 503 when the signing key is malformed", async () => {
         const env = makeBaseEnv({
-            KV: THROWING_KV,
+            DB: THROWING_DB,
             OIDC_ISSUER: ISSUER,
             OIDC_SIGNING_KEY: "garbage",
         });
@@ -177,7 +177,7 @@ describe("GET /.well-known/* (session isolation)", () => {
         // a 200 proves discovery and JWKS are served ahead of it, even when
         // the caller sends a session cookie.
         const env = makeBaseEnv({
-            KV: THROWING_KV,
+            DB: THROWING_DB,
             ENCRYPTION_SECRET: "",
             OIDC_ISSUER: ISSUER,
             OIDC_SIGNING_KEY: signingKey,
@@ -203,7 +203,7 @@ describe("GET /.well-known/<unknown>", () => {
             Promise.resolve(new Response("<html>", { status: 200 }))
         );
         const env = makeBaseEnv({
-            KV: THROWING_KV,
+            DB: THROWING_DB,
             ASSETS: { fetch: assetsFetch },
         });
         const res = await app.request(
@@ -219,7 +219,7 @@ describe("GET /.well-known/<unknown>", () => {
 describe("GET /.well-known/openid-configuration (misconfigured)", () => {
     it("returns 503 when the signing key is malformed", async () => {
         const env = makeBaseEnv({
-            KV: THROWING_KV,
+            DB: THROWING_DB,
             OIDC_ISSUER: ISSUER,
             OIDC_SIGNING_KEY: "garbage",
         });
@@ -230,7 +230,7 @@ describe("GET /.well-known/openid-configuration (misconfigured)", () => {
     it("returns 503 when the rotation key set is invalid", async () => {
         // Otherwise discovery says 200 while every JWKS fetch fails.
         const env = makeBaseEnv({
-            KV: THROWING_KV,
+            DB: THROWING_DB,
             OIDC_ISSUER: ISSUER,
             OIDC_SIGNING_KEY: signingKey,
             OIDC_ADDITIONAL_JWKS: "{not json",

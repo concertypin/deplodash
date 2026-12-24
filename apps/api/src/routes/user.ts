@@ -1,5 +1,4 @@
 import {
-    deleteAgentUidIndex,
     isAgentOwner,
     listAgentTokens,
     registerAgentToken,
@@ -9,6 +8,7 @@ import {
 import { OidcConsentService } from "@/oidc/consent";
 import { agentSubject } from "@/oidc/token";
 import { randomBytes } from "@/crypto";
+import { DuplicateAgentIdError } from "@/errors";
 import { validator } from "hono-openapi";
 import { z } from "zod";
 
@@ -38,7 +38,7 @@ const revokeAgentSchema = z.object({
  */
 
 import { Hono } from "hono";
-import type { HonoEnv } from "@/types";
+import type { AgentInfo, HonoEnv } from "@/types";
 import { sessionMiddleware, authGuard } from "@/middleware";
 import { TokenService } from "@/token/service";
 
@@ -74,7 +74,7 @@ export const userRouter = new Hono<HonoEnv>()
     .get("/consents", sessionMiddleware(), authGuard(), async (c) => {
         const client = c.get("client")!;
         const user = await client.getUser();
-        const tokenService = new TokenService(c.env.KV);
+        const tokenService = new TokenService(c.env.DB);
         const consents = await tokenService.listConsents(user.login);
 
         return c.json({ consents });
@@ -84,24 +84,10 @@ export const userRouter = new Hono<HonoEnv>()
     .get("/oidc-consents", sessionMiddleware(), authGuard(), async (c) => {
         const client = c.get("client")!;
         const user = await client.getUser();
-        const consents = new OidcConsentService(c.env.KV);
-        const agents = (await listAgentTokens(c.env.KV)).filter(
-            (t) => isAgentOwner(t.info, user) && t.info.uid
+        const consents = await new OidcConsentService(c.env.DB).listForOwner(
+            user
         );
-        const items = [];
-        for (const agent of agents) {
-            for (const record of await consents.listForAgent(agent.info.uid!)) {
-                items.push({
-                    agent_id: record.agent_id,
-                    agent_uid: record.agent_uid,
-                    audience: record.audience,
-                    provider: record.provider,
-                    granted_by: record.granted_by,
-                    granted_at: record.granted_at,
-                });
-            }
-        }
-        return c.json({ consents: items });
+        return c.json({ consents });
     })
 
     // Agent token management routes
@@ -109,8 +95,7 @@ export const userRouter = new Hono<HonoEnv>()
         const client = c.get("client")!;
         const user = await client.getUser();
 
-        const allTokens = await listAgentTokens(c.env.KV);
-        const userTokens = allTokens.filter((t) => isAgentOwner(t.info, user));
+        const userTokens = await listAgentTokens(c.env.DB, user);
 
         // Agents created before OIDC support have no uid and never get one
         // at runtime (see isOidcOwner), so they have no OIDC subject.
@@ -135,23 +120,23 @@ export const userRouter = new Hono<HonoEnv>()
             const user = await client.getUser();
             const { agent_id, label } = c.req.valid("json");
 
-            const allTokens = await listAgentTokens(c.env.KV);
-            const duplicate = allTokens.some(
-                (t) => t.info.agent_id === agent_id
-            );
-            if (duplicate) {
-                return c.json({ error: "Agent ID already exists" }, 409);
-            }
-
             const token = randomBytes(24);
-            const info = await registerAgentToken(
-                c.env.KV,
-                token,
-                agent_id,
-                label,
-                user.login,
-                user.id
-            );
+            let info: AgentInfo;
+            try {
+                info = await registerAgentToken(
+                    c.env.DB,
+                    token,
+                    agent_id,
+                    label,
+                    user.login,
+                    user.id
+                );
+            } catch (err: unknown) {
+                if (err instanceof DuplicateAgentIdError) {
+                    return c.json({ error: "Agent ID already exists" }, 409);
+                }
+                throw err;
+            }
 
             return c.json({
                 status: "ok",
@@ -177,18 +162,12 @@ export const userRouter = new Hono<HonoEnv>()
             const user = await client.getUser();
             const { token } = c.req.valid("json");
 
-            const info = await verifyAgentToken(c.env.KV, token);
+            const info = await verifyAgentToken(c.env.DB, token);
             if (!info || !isAgentOwner(info, user)) {
                 return c.json({ error: "Forbidden or token not found" }, 403);
             }
 
-            await revokeAgentToken(c.env.KV, token);
-            // The uid died with the token, so these can no longer be used;
-            // delete them so they do not linger in KV.
-            if (info.uid) {
-                await new OidcConsentService(c.env.KV).revokeAll(info.uid);
-                await deleteAgentUidIndex(c.env.KV, info.uid);
-            }
+            await revokeAgentToken(c.env.DB, token);
             return c.json({ status: "ok" });
         }
     );

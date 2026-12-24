@@ -1,8 +1,10 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { env } from "cloudflare:workers";
+import { clearDb } from "@tests/helpers";
 import { testClient } from "hono/testing";
 import { Hono } from "hono";
 import type { HonoEnv } from "@/types";
+import { DuplicateAgentIdError } from "@/errors";
 import { z } from "zod";
 
 const errorResponseSchema = z.object({ error: z.string() });
@@ -12,7 +14,7 @@ const MIN_ENV: HonoEnv["Bindings"] = {
     GITHUB_CLIENT_ID: "test-client",
     GITHUB_CLIENT_SECRET: "test-secret",
     CALLBACK_URL: "http://localhost:5178/callback",
-    KV: env.KV,
+    DB: env.DB,
 } as HonoEnv["Bindings"];
 
 describe("agentAuthMiddleware", () => {
@@ -20,9 +22,8 @@ describe("agentAuthMiddleware", () => {
     let client: ReturnType<typeof testClient>;
 
     beforeEach(async () => {
-        // Clear KV
-        const { keys } = await env.KV.list();
-        await Promise.all(keys.map((k) => env.KV.delete(k.name)));
+        // Clear D1
+        await clearDb(env.DB);
 
         // Create a simple Hono app that uses the agentAuthMiddleware
         app = new Hono<HonoEnv>().post(
@@ -60,7 +61,7 @@ describe("agentAuthMiddleware", () => {
     it("returns 200 with agent_id when token is valid", async () => {
         const { registerAgentToken } = await import("@/middleware/agent-auth");
         await registerAgentToken(
-            MIN_ENV.KV,
+            MIN_ENV.DB,
             "test-agent-token-123",
             "agent-42",
             "My Agent"
@@ -76,20 +77,35 @@ describe("agentAuthMiddleware", () => {
     });
 });
 
+const OWNER = { login: "owner", id: 1 };
+
 describe("registerAgentToken / revokeAgentToken / listAgentTokens", () => {
     beforeEach(async () => {
-        const { keys } = await env.KV.list();
-        await Promise.all(keys.map((k) => env.KV.delete(k.name)));
+        await clearDb(env.DB);
     });
 
     it("registers and lists agent tokens", async () => {
         const { registerAgentToken, listAgentTokens } =
             await import("@/middleware/agent-auth");
 
-        await registerAgentToken(MIN_ENV.KV, "token-1", "agent-1", "Agent One");
-        await registerAgentToken(MIN_ENV.KV, "token-2", "agent-2", "Agent Two");
+        await registerAgentToken(
+            MIN_ENV.DB,
+            "token-1",
+            "agent-1",
+            "Agent One",
+            OWNER.login,
+            OWNER.id
+        );
+        await registerAgentToken(
+            MIN_ENV.DB,
+            "token-2",
+            "agent-2",
+            "Agent Two",
+            OWNER.login,
+            OWNER.id
+        );
 
-        const tokens = await listAgentTokens(MIN_ENV.KV);
+        const tokens = await listAgentTokens(MIN_ENV.DB, OWNER);
         expect(tokens).toHaveLength(2);
         const agentIds = tokens.map((t) => t.info.agent_id).sort();
         expect(agentIds).toEqual(["agent-1", "agent-2"]);
@@ -100,56 +116,60 @@ describe("registerAgentToken / revokeAgentToken / listAgentTokens", () => {
             await import("@/middleware/agent-auth");
 
         await registerAgentToken(
-            MIN_ENV.KV,
+            MIN_ENV.DB,
             "token-revoke",
             "agent-revoke",
             "To Revoke"
         );
         expect(
-            await verifyAgentToken(MIN_ENV.KV, "token-revoke")
+            await verifyAgentToken(MIN_ENV.DB, "token-revoke")
         ).not.toBeNull();
 
-        await revokeAgentToken(MIN_ENV.KV, "token-revoke");
-        expect(await verifyAgentToken(MIN_ENV.KV, "token-revoke")).toBeNull();
+        await revokeAgentToken(MIN_ENV.DB, "token-revoke");
+        expect(await verifyAgentToken(MIN_ENV.DB, "token-revoke")).toBeNull();
     });
 
     it("returns empty list when no tokens exist", async () => {
         const { listAgentTokens } = await import("@/middleware/agent-auth");
-        const tokens = await listAgentTokens(MIN_ENV.KV);
+        const tokens = await listAgentTokens(MIN_ENV.DB, OWNER);
         expect(tokens).toEqual([]);
     });
 
-    it("skips malformed entries in listAgentTokens", async () => {
+    it("lets only one of two concurrent registrations claim an agent_id", async () => {
         const { registerAgentToken, listAgentTokens } =
             await import("@/middleware/agent-auth");
 
-        // Insert an entry with invalid schema (valid JSON but missing required fields)
-        await MIN_ENV.KV.put(
-            "agent_tokens:bad",
-            JSON.stringify({ some_field: "not agent info" })
+        const results = await Promise.allSettled(
+            ["token-1", "token-2"].map((token) =>
+                registerAgentToken(
+                    env.DB,
+                    token,
+                    "contested",
+                    undefined,
+                    OWNER.login,
+                    OWNER.id
+                )
+            )
         );
-        await registerAgentToken(
-            MIN_ENV.KV,
-            "good-token",
-            "good-agent",
-            "Good"
-        );
-
-        const tokens = await listAgentTokens(MIN_ENV.KV);
-        expect(tokens).toHaveLength(1);
-        expect(tokens[0]!.info.agent_id).toBe("good-agent");
+        expect(results.map((r) => r.status).sort()).toEqual([
+            "fulfilled",
+            "rejected",
+        ]);
+        expect(
+            results.find((r) => r.status === "rejected")?.reason
+        ).toBeInstanceOf(DuplicateAgentIdError);
+        expect(await listAgentTokens(env.DB, OWNER)).toHaveLength(1);
     });
 });
 
 describe("verifyAgentToken", () => {
     beforeEach(async () => {
-        const { keys } = await env.KV.list();
-        await Promise.all(keys.map((k) => env.KV.delete(k.name)));
+        await clearDb(env.DB);
     });
 
     it("returns null for non-existent token", async () => {
         const { verifyAgentToken } = await import("@/middleware/agent-auth");
-        const result = await verifyAgentToken(MIN_ENV.KV, "no-such-token");
+        const result = await verifyAgentToken(MIN_ENV.DB, "no-such-token");
         expect(result).toBeNull();
     });
 });

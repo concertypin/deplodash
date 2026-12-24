@@ -3,7 +3,8 @@ import { Scalar } from "@scalar/hono-api-reference";
 import { Hono } from "hono";
 import { logger } from "hono/logger";
 import { openAPIRouteHandler } from "hono-openapi";
-import type { HonoEnv } from "@/types";
+import { purgeExpired } from "@/db";
+import type { Env, HonoEnv } from "@/types";
 import type { AppType } from "@/route";
 
 export type { AppType };
@@ -64,4 +65,8 @@ app.notFound((c) => {
     return assets.fetch(c.req.raw);
 });
 
-export default app;
+const scheduled: ExportedHandlerScheduledHandler<Env> = async (_event, env) => {
+    await purgeExpired(env.DB);
+};
+
+export default Object.assign(app, { scheduled });

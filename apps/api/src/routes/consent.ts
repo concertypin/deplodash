@@ -18,11 +18,15 @@ import type { ParsedAudience } from "@/oidc/audience";
 import type { GitHubClient } from "@/github";
 import { authGuard } from "@/middleware";
 import { TokenService } from "@/token/service";
-import { ConsentOwnershipError } from "@/errors";
+import { AgentGoneError, ConsentOwnershipError } from "@/errors";
 import { notifyWaiters } from "@/token/wait-notifier";
 import { APPROVABLE_SCOPES, expandCompoundScopes } from "@/github/scopes";
 import { isRateLimited } from "@/rate-limit";
-import { findAgentByUid, isOidcOwner } from "@/middleware/agent-auth";
+import {
+    findAgentToken,
+    findAgentByUid,
+    isOidcOwner,
+} from "@/middleware/agent-auth";
 import { parseAudience } from "@/oidc/audience";
 import { OidcConsentService, oidcWaiterKey } from "@/oidc/consent";
 
@@ -170,7 +174,14 @@ export const consentRouter = new Hono<HonoEnv>()
                 );
             }
 
-            const tokenService = new TokenService(c.env.KV);
+            // Before any side effect: a consent for a free name would go to
+            // whoever registers it.
+            const agentToken = await findAgentToken(c.env.DB, agent_id);
+            if (agentToken === null) {
+                return c.json({ error: "Agent not found" }, 404);
+            }
+
+            const tokenService = new TokenService(c.env.DB);
             if (repo_mode === "create-if-missing") {
                 const [owner, name] = repo.split("/");
                 if (
@@ -198,24 +209,27 @@ export const consentRouter = new Hono<HonoEnv>()
                     }
                 }
             }
-            for (const scope of expandedList) {
-                await tokenService.recordConsent(
-                    agent_id,
-                    repo,
-                    [scope],
-                    expandedList,
-                    grantedBy,
-                    repo_mode
-                );
-            }
+            await tokenService.recordScopeConsents(
+                { agentId: agent_id, token: agentToken },
+                repo,
+                expandedList,
+                grantedBy,
+                repo_mode
+            );
             notifyWaiters(repo, agent_id);
             return c.json({ status: "ok" });
         } catch (err: unknown) {
+            // The agent was revoked after the check above.
+            if (err instanceof AgentGoneError) {
+                return c.json({ error: "Agent not found" }, 404);
+            }
             console.error("consent: failed to grant consent", err);
             return c.json(
                 {
                     error:
-                        err instanceof Error
+                        // GitHub's reason helps the user; others are internal.
+                        err instanceof Error &&
+                        err.message.startsWith("GitHub ")
                             ? err.message
                             : "Failed to grant consent",
                 },
@@ -244,7 +258,7 @@ export const consentRouter = new Hono<HonoEnv>()
                 return c.json({ error: "Rate limited. Try again later." }, 429);
             }
             const client = c.get("client")!;
-            const tokenService = new TokenService(c.env.KV);
+            const tokenService = new TokenService(c.env.DB);
             try {
                 const scopeList = scopes
                     .split(",")
@@ -298,13 +312,15 @@ export const consentRouter = new Hono<HonoEnv>()
 
             const agentUid = agent.info.uid!;
             try {
-                await new OidcConsentService(c.env.KV).grant({
+                await new OidcConsentService(c.env.DB).grant({
                     agentId: agent.info.agent_id,
                     agentUid,
                     audience,
                     grantedBy: user.login,
                 });
             } catch (err: unknown) {
+                // The agent was revoked after the guard looked it up.
+                if (isMissingAgentError(err)) return c.json(NOT_OWNER, 403);
                 console.error("consent: failed to grant OIDC consent", err);
                 return c.json({ error: "Failed to grant consent" }, 500);
             }
@@ -320,7 +336,7 @@ export const consentRouter = new Hono<HonoEnv>()
             const guard = await guardOidcConsentRequest(c);
             if (guard instanceof Response) return guard;
             try {
-                await new OidcConsentService(c.env.KV).revoke(
+                await new OidcConsentService(c.env.DB).revoke(
                     guard.agent.info.uid!,
                     guard.audience.audience
                 );
@@ -336,8 +352,6 @@ export const consentRouter = new Hono<HonoEnv>()
         authGuard(),
         validator("query", oidcAgentQuerySchema),
         async (c) => {
-            // A direct uid lookup: the consent page must not depend on the
-            // eventually consistent, full-scan agent list.
             const owned = await resolveOwnedOidcAgent(
                 c,
                 c.req.valid("query").agent_uid
@@ -347,6 +361,14 @@ export const consentRouter = new Hono<HonoEnv>()
             return c.json({ agent_id: info.agent_id, label: info.label });
         }
     );
+
+/** Whether D1 refused a consent because its agent no longer exists. */
+function isMissingAgentError(err: unknown): boolean {
+    return (
+        err instanceof Error &&
+        err.message.includes("FOREIGN KEY constraint failed")
+    );
+}
 
 const NOT_OWNER = {
     error: "Only the agent's owner can change its OIDC access",
@@ -372,7 +394,7 @@ async function resolveOwnedOidcAgent(
             401
         );
     }
-    const agent = await findAgentByUid(c.env.KV, agentUid);
+    const agent = await findAgentByUid(c.env.DB, agentUid);
     if (!agent || !isOidcOwner(agent.info, user)) return c.json(NOT_OWNER, 403);
     return { agent, user };
 }

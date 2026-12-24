@@ -2,7 +2,7 @@ This directory is not a source code for production, but to save config files and
 
 ## Agent Token Manager
 
-`agent-token-manager.ts` — CLI tool for managing deplodash agent tokens in KV.
+`agent-token-manager.ts` — CLI tool for managing deplodash agent tokens in D1.
 
 > The `pnpm run token` package alias was removed. Use the direct Node command below or the dashboard; do not restore the alias.
 
@@ -17,10 +17,14 @@ node scripts/agent-token-manager.ts revoke <token> [--local]
 - `list` — Show all registered tokens with metadata
 - `create <agent-id>` — Generate a new random token for the given agent
 - `revoke <token>` — Delete a token (prevents API access)
-- `--local` — Target local KV (for `pnpm dev` / wrangler dev)
+- `--local` — Target the local D1 database (for `pnpm dev` / wrangler dev)
 
-The tool reads/writes KV keys with prefix `agent_tokens:`.
+The tool reads/writes the `agents` table through `wrangler d1 execute` (helpers in `d1-cli.ts`; values must go through `sqlLiteral`). `create` uses a file import, during which wrangler says a remote database does not serve queries. Like before, tokens it creates have no owner and no OIDC `uid`.
 Requires Node 24+ (native TypeScript stripping, no `--experimental-strip-types` flag needed).
+
+## KV to D1 Migration
+
+`migrate-kv-to-d1.ts` copies agent tokens and consents from the old KV namespace to an empty D1 database (one-off; delete it once production has moved). It is a dry run unless `--apply` is passed and never writes to KV. The conversion lives in `kv-to-d1.ts`, tested by `pnpm run test:migration`, which also runs the operator scripts against a stand-in for wrangler. With `--local` it refuses 1,000 or more keys per prefix, as wrangler lists only the first page. Runbook: "Moving from KV" in the README.
 
 ## Git Credential Helper
 

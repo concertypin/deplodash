@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeAll, beforeEach } from "vitest";
-import { TEST_SECRET, jsonResponse } from "@tests/helpers";
+import { clearDb, TEST_SECRET, jsonResponse } from "@tests/helpers";
 import { testClient } from "hono/testing";
 import { Hono } from "hono";
 import type { HonoEnv } from "@/types";
@@ -20,7 +20,7 @@ const BASE_ENV: HonoEnv["Bindings"] = {
     GITHUB_CLIENT_ID: "test-client",
     GITHUB_CLIENT_SECRET: "test-secret",
     CALLBACK_URL: "http://localhost:5178/callback",
-    KV: env.KV,
+    DB: env.DB,
     GITHUB_APP_ID: "123456",
     GITHUB_APP_PRIVATE_KEY:
         "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----",
@@ -33,7 +33,7 @@ describe("POST /api/token — Full grant flow", () => {
     const app = new Hono<HonoEnv>().route("/api", tokenRouter);
 
     function makeEnv(pem: string): HonoEnv["Bindings"] {
-        return { ...BASE_ENV, GITHUB_APP_PRIVATE_KEY: pem, KV: env.KV };
+        return { ...BASE_ENV, GITHUB_APP_PRIVATE_KEY: pem, DB: env.DB };
     }
 
     beforeAll(async () => {
@@ -57,12 +57,11 @@ describe("POST /api/token — Full grant flow", () => {
     });
 
     beforeEach(async () => {
-        const { keys } = await env.KV.list();
-        await Promise.all(keys.map((k) => env.KV.delete(k.name)));
+        await clearDb(env.DB);
         mockFetch = vi.fn<typeof fetch>();
         vi.stubGlobal("fetch", mockFetch);
         await registerAgentToken(
-            BASE_ENV.KV,
+            BASE_ENV.DB,
             "flow-agent-token",
             "test-agent",
             "Flow Test Agent"
@@ -70,7 +69,7 @@ describe("POST /api/token — Full grant flow", () => {
     });
 
     it("returns 200 with token when consent exists", async () => {
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         await tokenService.recordConsent("test-agent", "owner/repo", [
             "contents:read",
         ]);
@@ -130,7 +129,7 @@ describe("POST /api/token — Full grant flow", () => {
         // keep issuing a token for the approved subset, while surfacing a
         // consent URL for the missing scopes so full-scope clients (like the
         // git credential helper) can forward it instead of looping.
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         await tokenService.recordConsent("test-agent", "owner/repo", [
             "contents:read",
         ]);
@@ -187,7 +186,7 @@ describe("POST /api/token — Full grant flow", () => {
         // Stored consent is existing-only; the agent later requests the same
         // scopes with create-if-missing. The repo does not exist, so the
         // token endpoint must surface a new consent URL instead of failing.
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         await tokenService.recordConsent("test-agent", "owner/repo", [
             "contents:read",
         ]);
@@ -229,7 +228,7 @@ describe("POST /api/token — Full grant flow", () => {
     });
 
     it("returns 200 with token for expanded admin scopes", async () => {
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         // admin expands to these granular scopes at the token endpoint
         await tokenService.recordConsent("test-agent", "admin/repo", [
             "administration:write",
@@ -279,7 +278,7 @@ describe("POST /api/token — Full grant flow", () => {
         expect(typeof body.token).toBe("string");
     });
     it("creates repo and issues token when repo does not exist", async () => {
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         await tokenService.recordConsent(
             "test-agent",
             "neworg/new-repo",
@@ -343,7 +342,7 @@ describe("POST /api/token — Full grant flow", () => {
     });
 
     it("does not create when the current request is existing-only", async () => {
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         await tokenService.recordConsent(
             "test-agent",
             "existing-only/repo",
@@ -409,7 +408,7 @@ describe("POST /api/token — Full grant flow", () => {
             ...makeEnv(pkcs8Pem),
             TOKEN_RATE_LIMITER: undefined as unknown as RateLimit,
         };
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         await tokenService.recordConsent("test-agent", "norl/repo", [
             "contents:read",
         ]);
@@ -447,7 +446,7 @@ describe("POST /api/token — Full grant flow", () => {
     });
 
     it("sanitizes error responses — does not leak GitHub API body details", async () => {
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         await tokenService.recordConsent("test-agent", "leaky/repo", [
             "contents:read",
         ]);
@@ -466,7 +465,7 @@ describe("POST /api/token — Full grant flow", () => {
 
     it("returns generic error message for non-matching error patterns", async () => {
         const badKeyEnv = makeEnv("not-a-valid-key-at-all");
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         await tokenService.recordConsent("test-agent", "weird/repo", [
             "contents:read",
         ]);

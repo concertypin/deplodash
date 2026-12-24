@@ -152,7 +152,7 @@ export const oidcRouter = new Hono<HonoEnv>()
 
             try {
                 const subject = agentSubject(agentUid);
-                const consents = new OidcConsentService(c.env.KV);
+                const consents = new OidcConsentService(c.env.DB);
                 if (!(await consents.hasConsent(agentUid, audience.audience))) {
                     const url = new URL(c.req.url);
                     return c.json(
@@ -190,7 +190,7 @@ export const oidcRouter = new Hono<HonoEnv>()
                     subject,
                 });
             } catch (err: unknown) {
-                // Never echo internals (key material, KV errors) to agents.
+                // Never echo internals (key material, D1 errors) to agents.
                 console.error("oidc: failed to issue identity token", err);
                 return c.json(
                     {
@@ -235,7 +235,7 @@ export const oidcRouter = new Hono<HonoEnv>()
             const request = await readOidcRequest(c);
             if (request instanceof Response) return request;
             const { agentUid, audience } = request;
-            const consents = new OidcConsentService(c.env.KV);
+            const consents = new OidcConsentService(c.env.DB);
             const check = () =>
                 consents.hasConsent(agentUid, audience.audience);
             if (await check()) return new Response(null, { status: 204 });

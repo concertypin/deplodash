@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { TEST_SECRET, contains } from "@tests/helpers";
+import { clearDb, TEST_SECRET, contains, seedAgents } from "@tests/helpers";
 import { Hono } from "hono";
 import type { HonoEnv } from "@/types";
 import { consentRouter } from "@/routes/consent";
@@ -13,7 +13,7 @@ const BASE_ENV: HonoEnv["Bindings"] = {
     GITHUB_CLIENT_ID: "test-client",
     GITHUB_CLIENT_SECRET: "test-secret",
     CALLBACK_URL: "http://localhost:5178/callback",
-    KV: env.KV,
+    DB: env.DB,
     GITHUB_APP_ID: "123456",
     GITHUB_APP_PRIVATE_KEY:
         "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----",
@@ -24,8 +24,8 @@ describe("POST /api/consent", () => {
 
     beforeEach(async () => {
         resetKeyCache();
-        const { keys } = await env.KV.list();
-        await Promise.all(keys.map((k) => env.KV.delete(k.name)));
+        await clearDb(env.DB);
+        await seedAgents(env.DB, "test-agent");
         mockFetch = vi.fn<typeof fetch>();
         mockFetch.mockResolvedValue(
             Response.json({
@@ -75,7 +75,7 @@ describe("POST /api/consent", () => {
         expect(resp.status).toBe(200);
         const body = await resp.json();
         expect(body).toEqual({ status: "ok" });
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         expect(
             await tokenService.checkConsent("test-agent", "testuser/repo", [
                 "contents:read",
@@ -119,10 +119,28 @@ describe("POST /api/consent", () => {
         );
     });
 
+    it("passes on GitHub's reason for a failure", async () => {
+        vi.spyOn(
+            TokenService.prototype,
+            "recordScopeConsents"
+        ).mockRejectedValue(new Error("GitHub 403 /user/repos: no permission"));
+        const resp = await consentPost({
+            repo: "testuser/repo",
+            scopes: "contents:read",
+            agent_id: "test-agent",
+        });
+        vi.restoreAllMocks();
+        expect(resp.status).toBe(500);
+        expect(await resp.json()).toEqual({
+            error: "GitHub 403 /user/repos: no permission",
+        });
+    });
+
     it("returns 500 when recording fails", async () => {
-        vi.spyOn(TokenService.prototype, "recordConsent").mockRejectedValue(
-            new Error("KV write failed")
-        );
+        vi.spyOn(
+            TokenService.prototype,
+            "recordScopeConsents"
+        ).mockRejectedValue(new Error("D1 write failed"));
         const resp = await consentPost({
             repo: "testuser/repo",
             scopes: "contents:read",
@@ -131,7 +149,7 @@ describe("POST /api/consent", () => {
         expect(resp.status).toBe(500);
         const body = await resp.json();
         contains(body, "error");
-        expect(body.error).toContain("KV write failed");
+        expect(body.error).toBe("Failed to grant consent");
         vi.restoreAllMocks();
     });
 
@@ -250,7 +268,7 @@ describe("POST /api/consent", () => {
             repo_mode: "existing-only",
         });
         expect(resp.status).toBe(200);
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         expect(
             await tokenService.checkConsent("test-agent", "TestUser/My-Repo", [
                 "contents:read",
@@ -270,7 +288,7 @@ describe("POST /api/consent", () => {
         });
         expect(grant.status).toBe(200);
 
-        const tokenService = new TokenService(env.KV);
+        const tokenService = new TokenService(env.DB);
         expect(
             await tokenService.checkConsent("test-agent", "testuser/my-repo", [
                 "contents:read",
