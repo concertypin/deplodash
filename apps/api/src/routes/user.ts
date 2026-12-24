@@ -34,18 +34,20 @@ const revokeAgentSchema = z.object({
  * GET /api/user/oidc-consents — OIDC audiences approved for the user's agents
  *
  * All endpoints require a valid session cookie (set by OAuth login via /auth/github).
+ * `route.ts` runs `sessionMiddleware` for them. Do not add it here as well: it
+ * would use the single-use refresh token twice and sign the user out.
  * Returns 401 if not authenticated.
  */
 
 import { Hono } from "hono";
 import type { AgentInfo, HonoEnv } from "@/types";
-import { sessionMiddleware, authGuard } from "@/middleware";
+import { authGuard } from "@/middleware";
 import { TokenService } from "@/token/service";
 
 export const userRouter = new Hono<HonoEnv>()
 
     // GET /api/user/token — returns user's OAuth access token
-    .get("/token", sessionMiddleware(), (c) => {
+    .get("/token", (c) => {
         const token = c.get("gh_token");
 
         if (!token) {
@@ -59,7 +61,7 @@ export const userRouter = new Hono<HonoEnv>()
     })
 
     // GET /api/user/me — returns current GitHub user profile
-    .get("/me", sessionMiddleware(), authGuard(), async (c) => {
+    .get("/me", authGuard(), async (c) => {
         const client = c.get("client")!;
         const user = await client.getUser();
 
@@ -71,7 +73,7 @@ export const userRouter = new Hono<HonoEnv>()
     })
 
     // GET /api/user/consents — returns user's granted consents
-    .get("/consents", sessionMiddleware(), authGuard(), async (c) => {
+    .get("/consents", authGuard(), async (c) => {
         const client = c.get("client")!;
         const user = await client.getUser();
         const tokenService = new TokenService(c.env.DB);
@@ -81,7 +83,7 @@ export const userRouter = new Hono<HonoEnv>()
     })
 
     // GET /api/user/oidc-consents — OIDC audiences approved for the user's agents
-    .get("/oidc-consents", sessionMiddleware(), authGuard(), async (c) => {
+    .get("/oidc-consents", authGuard(), async (c) => {
         const client = c.get("client")!;
         const user = await client.getUser();
         const consents = await new OidcConsentService(c.env.DB).listForOwner(
@@ -91,7 +93,7 @@ export const userRouter = new Hono<HonoEnv>()
     })
 
     // Agent token management routes
-    .get("/agent/list", sessionMiddleware(), authGuard(), async (c) => {
+    .get("/agent/list", authGuard(), async (c) => {
         const client = c.get("client")!;
         const user = await client.getUser();
 
@@ -117,7 +119,6 @@ export const userRouter = new Hono<HonoEnv>()
 
     .post(
         "/agent/create",
-        sessionMiddleware(),
         authGuard(),
         validator("json", createAgentSchema),
         async (c) => {
@@ -159,7 +160,6 @@ export const userRouter = new Hono<HonoEnv>()
 
     .post(
         "/agent/revoke",
-        sessionMiddleware(),
         authGuard(),
         validator("json", revokeAgentSchema),
         async (c) => {

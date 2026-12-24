@@ -70,11 +70,7 @@ export function jsonResponse(data: unknown, status = 200): Response {
  * Deleting `agents` also deletes consents and cached tokens (cascade).
  */
 export async function clearDb(db: D1Database): Promise<void> {
-    await db.batch(
-        ["agents", "github_cache"].map((table) =>
-            db.prepare(`DELETE FROM ${table}`)
-        )
-    );
+    await db.prepare("DELETE FROM agents").run();
 }
 
 /**

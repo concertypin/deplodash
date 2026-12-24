@@ -93,43 +93,26 @@ export async function registerAgentToken(
 }
 
 /**
- * Whether `user` owns the agent. The immutable numeric id decides when it
- * is recorded; the renameable login is only trusted for records created
- * before ids were stored (a freed login can be re-registered by someone else).
+ * Whether `user` owns the agent, by the immutable numeric GitHub id. The login
+ * in `created_by` never counts: a freed login can be registered by someone
+ * else. Agents without a recorded id (created through the CLI) have no owner.
  */
-export function isAgentOwner(
-    info: AgentInfo,
-    user: { login: string; id: number }
-): boolean {
-    if (info.created_by_id !== undefined) return info.created_by_id === user.id;
-    return info.created_by !== undefined && info.created_by === user.login;
+export function isAgentOwner(info: AgentInfo, user: { id: number }): boolean {
+    return info.created_by_id !== undefined && info.created_by_id === user.id;
 }
 
 /**
  * `isAgentOwner` as a SQL condition on `agents`, so that listing does not
- * load other users' tokens. Bind the user's id as ?1 and login as ?2.
+ * load other users' tokens. Bind the user's id.
  */
-export const OWNED_BY_USER_SQL =
-    "(agents.created_by_id = ?1 OR (agents.created_by_id IS NULL AND agents.created_by = ?2))";
+export const OWNED_BY_USER_SQL = "agents.created_by_id = ?";
 
 /**
- * Whether `user` may change the agent's OIDC access. Stricter than
- * `isAgentOwner`: only agents with a uid and a recorded owner id qualify.
- *
- * Records created before OIDC support (no uid, maybe no id) are not
- * upgraded at runtime on purpose: without a recorded id, their owner is only
- * known by a renameable login. Such agents need a new token from the
- * dashboard instead.
+ * Whether `user` may change the agent's OIDC access: they own it, and it has
+ * an OIDC subject. An agent without a uid needs a new token instead.
  */
-export function isOidcOwner(
-    info: AgentInfo,
-    user: { login: string; id: number }
-): boolean {
-    return (
-        info.uid !== undefined &&
-        info.created_by_id !== undefined &&
-        info.created_by_id === user.id
-    );
+export function isOidcOwner(info: AgentInfo, user: { id: number }): boolean {
+    return info.uid !== undefined && isAgentOwner(info, user);
 }
 
 /** Token and uid of the agent currently registered under `agentId`, if any. */
@@ -172,13 +155,13 @@ export async function revokeAgentToken(
  */
 export async function listAgentTokens(
     db: D1Database,
-    user: { login: string; id: number }
+    user: { id: number }
 ): Promise<Array<{ token: string; info: AgentInfo }>> {
     const { results } = await db
         .prepare(
             `SELECT * FROM agents WHERE ${OWNED_BY_USER_SQL} ORDER BY token`
         )
-        .bind(user.id, user.login)
+        .bind(user.id)
         .all<AgentRow>();
     return results.map((row) => ({ token: row.token, info: toAgentInfo(row) }));
 }

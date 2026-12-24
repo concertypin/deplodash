@@ -635,7 +635,7 @@ describe("user routes", () => {
         await insertAgent(env.DB, {
             token: "legacy-list",
             agent_id: "legacy-list",
-            created_by: OWNER.login,
+            created_by_id: OWNER.id,
         });
         const before = await verifyAgentToken(env.DB, "legacy-list");
         const res = await getJson("http://localhost/api/user/agent/list");

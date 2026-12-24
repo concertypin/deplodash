@@ -67,7 +67,7 @@ The OIDC feature (`/.well-known/openid-configuration`, `/.well-known/jwks.json`)
 
 After the first deploy, check that `/.well-known/openid-configuration` returns JSON: before the routes existed the SPA's `index.html` was served (and edge-cached) there, so purge the Cloudflare cache for `/.well-known/*` if needed.
 
-Agent tokens created before OIDC support have no `uid` and get `409` from `/api/oidc/*`. They are never upgraded at runtime: without a recorded owner id, their owner is only known by a renameable login (see `isOidcOwner`).
+Agent tokens created before OIDC support have no `uid` and get `409` from `/api/oidc/*`. They are never upgraded at runtime.
 
 Signing key rotation:
 
@@ -89,6 +89,7 @@ Schema: `migrations/`. Shared helpers: `src/db.ts`. Add a new numbered migration
 
 - D1 has no TTL. Every read of a table with `expires_at` (Unix seconds) must filter on it; the daily cron (`scheduled` in `src/index.ts`) only cleans up.
 - Do not enable read replication or use the Sessions API: revocations must apply to the very next request.
+- Never look anything up, or decide ownership, by a GitHub login, organization or repository name stored earlier: names can pass to someone else. Use numeric IDs (`created_by_id`), or ask GitHub at the time of the request.
 - No query per row: list with one statement (JOIN) and write several rows with one `batch()`, which is also atomic. `tests/unit/routes/query-count.test.ts` pins the round trips; add new list or bulk endpoints there.
 - `agents.agent_id` is unique. `consents`, `oidc_consents` and `token_cache` rows reference an agent and are deleted with it (foreign key cascade), so a freed `agent_id` carries no access. Keep that for any new per-agent table; `tests/unit/security/agent-id-reuse.test.ts` guards it.
 - `wrangler.jsonc` is parsed with `JSON.parse` by `scripts/configure-worker-assets.mjs`, so it must not contain comments.

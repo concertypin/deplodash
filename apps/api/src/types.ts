@@ -127,9 +127,9 @@ export type AgentInfo = {
     agent_id: string;
     label: string;
     created_at: string;
-    /** GitHub login of the owner (renameable — display/ownership checks only). */
+    /** GitHub login of the owner (renameable, so informational only). */
     created_by?: string;
-    /** Numeric GitHub user id of the owner (immutable). */
+    /** Numeric GitHub user id of the owner (immutable). Decides ownership. */
     created_by_id?: number;
     /** Random immutable uid; the OIDC `sub` is `agent:<uid>`. */
     uid?: string;

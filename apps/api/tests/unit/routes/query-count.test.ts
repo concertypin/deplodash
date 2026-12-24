@@ -177,15 +177,8 @@ describe("listing only the caller's agents", () => {
     });
 
     it("covers owned and foreign agents", () => {
-        // Any login with the caller's id, or the caller's login without an id.
-        // Never the caller's login with someone else's id: logins are reused.
-        expect(owned).toEqual([
-            "a-1-0",
-            "a-1-1",
-            "a-1-2",
-            "a-1-3",
-            "a-undefined-1",
-        ]);
+        // Only the caller's id counts, never their login: logins are reused.
+        expect(owned).toEqual(["a-1-0", "a-1-1", "a-1-2", "a-1-3"]);
     });
 
     it.each([
