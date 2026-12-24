@@ -5,17 +5,18 @@
 - 목적: AI 에이전트에게 범위가 제한된 GitHub 설치 토큰을 발급한다 (`README.md:5`). OIDC 발급자로서 외부 워크로드 신원 연동(WIF)용 신원 토큰도 발급한다. 소유자는 특정 클라우드 하나가 아니라 여러 신원 연동 대상에 발급할 것이라고 말한다. 허용하는 대상은 `apps/api/src/oidc/audience.ts`가 정한다.
 - 구성:
   - API: Cloudflare Workers에서 도는 Hono 앱 (`apps/api/src/index.ts:22`, `apps/api/wrangler.jsonc:13`).
-  - 화면: Svelte SPA. Worker가 정적 파일로 제공한다 (`apps/api/wrangler.jsonc:14-19`).
+  - 화면: Svelte SPA. Cloudflare가 Worker를 거치지 않고 정적 파일로 제공한다. Worker가 처리하는 경로는 `run_worker_first`에 적혀 있다 (`apps/api/wrangler.jsonc:14-28`).
   - 저장소: D1 데이터베이스 하나. 에이전트, 동의, OIDC 동의, 토큰 캐시, GitHub 조회 캐시 테이블이 있다 (`apps/api/migrations/0001_init.sql:7-67`).
   - 사용자 컴퓨터에서 도는 Git credential helper와 설치 스크립트 (`README.md:142-152`).
   - 운영자용 CLI. wrangler로 D1을 직접 읽고 쓴다 (`apps/api/scripts/agent-token-manager.ts:51-64`).
-- 신뢰 대상: 소유자는 Cloudflare 계정 운영자, GitHub, main 관리자와 CI 액션을 신뢰한다고 말한다. 로그나 Cloudflare 계정에 접근할 수 있는 사람은 이미 상당한 권한을 가진 것이므로, 그 접근을 전제로 한 위험은 높게 치지 않는다.
+- 신뢰 대상: 소유자는 Cloudflare 계정 운영자, GitHub, main 관리자와 CI 액션을 신뢰한다고 말한다. 로그나 Cloudflare 계정에 접근할 수 있는 사람은 이미 상당한 권한을 가진 것이므로, 그 접근을 전제로 한 위험은 높게 치지 않는다. 소유자는 wrangler로 운영 자원에 접근할 수 있는 사람은 무엇이든 할 수 있으므로 사실상 경계 밖이라고 말한다.
+- CI 액션을 신뢰하는 이유: 소유자는 `concertypin/action`이 운영을 망가뜨릴 만한 일을 하지 않는다고 말한다. `.github/workflows/`의 세 워크플로에서 `secrets` 참조와 배포 단계를 찾지 못했다.
 - 에이전트는 완전히 신뢰하는 대상이 아니다. 코드는 저장된 동의가 있는 저장소와 권한에만 토큰을 내준다 (`apps/api/src/routes/token.ts:161-190`).
 - 배포: 설정 파일의 도메인은 `deplodash.euroka.moe`이고 (`apps/api/wrangler.jsonc:7-12`), credential helper 코드는 이를 "The production custom domain"이라고 부른다 (`apps/api/scripts/deplodash-credential-helper.ts:26-27`). main에 병합하면 Cloudflare Workers Builds가 자동으로 운영에 배포한다. 이 설정은 저장소가 아니라 Cloudflare에 있고, main 커밋의 `Workers Builds: deplodash` 체크로 보인다.
 
 ## adversaries
 
-소유자는 인터넷의 누구나 배포된 시스템에 접근할 수 있다고 말한다.
+소유자는 인터넷의 누구나 배포된 시스템에 접근할 수 있다고 말한다. 오류 응답만 받는 요청도 여기에 들어간다. 소유자는 주 사용자가 GitHub OAuth로 로그인한 사람과 에이전트 토큰을 가진 에이전트라고 말한다.
 
 - **A1. 로그인하지 않은 외부인.** 인터넷에서 접근한다.
   - 진입점: 로그인과 콜백(`/auth/*`, `/callback`, `/logout`), 공개 문서와 메타데이터(`/.well-known/*` 등), 정적 파일. 공개 문서와 메타데이터는 비밀이 아닌 내용을 읽기 전용으로 제공한다. 인증 검사가 거절하기 전까지는 `/api/*`에도 요청을 보낼 수 있다.
@@ -42,19 +43,19 @@
 - 승인자 → 저장소: 저장소 관리자, 네임스페이스 소유자, 조직 관리자인지 확인 (`apps/api/src/routes/consent.ts:71-91`).
 - 에이전트 이름 재사용: 에이전트를 지우면 동의와 캐시된 토큰도 지워진다 (`apps/api/migrations/0001_init.sql:24`, `41`, `53`). 저장소 승인은 처리를 시작할 때 찾은 토큰을 그 에이전트가 아직 가지고 있을 때만 저장된다 (`apps/api/src/routes/consent.ts:182-232`, `apps/api/src/token/consent-service.ts:176-234`).
 
-지킬 가치가 있는 것(소유자는 우선순위를 모르겠다고 답했다. 아래 순서는 중요도가 아니다):
+지킬 가치가 있는 것(소유자는 권한 상승, 특히 아무 관계 없는 사람의 권한 상승을 막는 것과 D1의 에이전트 토큰과 동의를 가장 중요하게 꼽는다. 아래 순서는 중요도가 아니다):
 
 - GitHub App 개인 키 [`apps/api/src/types.ts:39-42`]
 - OIDC 서명 키 [`apps/api/src/types.ts:61-68`]
 - 세션 암호화 비밀값 `ENCRYPTION_SECRET` [`apps/api/src/types.ts:18-21`]
 - GitHub OAuth 클라이언트 비밀값 [`apps/api/src/types.ts:10-13`]
-- 에이전트 토큰. 만료가 없고 D1에 원문으로 저장된다 [`apps/api/SECURITY_NOTE.md:12-13`, `110-111`]
+- 에이전트 토큰. 만료가 없고 D1에 원문으로 저장된다 [`apps/api/SECURITY_NOTE.md:12-13`, `74-75`]
 - 캐시된 GitHub 설치 토큰 [`apps/api/migrations/0001_init.sql:52-60`]
 - 사용자의 GitHub OAuth 토큰. `repo read:org` 권한을 요청한다 [`apps/api/src/routes/auth.ts:72`]
 - 저장소 동의와 OIDC 동의의 무결성 [`apps/api/migrations/0001_init.sql:23-48`]
 - OIDC `sub`(`agent:<uid>`)의 유일성. 신뢰하는 쪽이 이 값에 권한을 건다 [`README.md:115`]. 발급자와 서명 키는 모든 사용자와 모든 신뢰하는 쪽이 함께 쓰므로, 대상이 늘면 서명 키 유출이나 `sub` 혼동의 피해 범위도 함께 커진다.
 - 승인된 경우에만 저장소를 만드는 책임 [`apps/api/src/routes/token.ts:227-270`]
-- 철회가 바로 다음 요청부터 적용되는 성질 [`apps/api/SECURITY_NOTE.md:107-108`]
+- 철회가 바로 다음 요청부터 적용되는 성질 [`apps/api/SECURITY_NOTE.md:71-72`]
 
 확인할 보안 속성:
 
@@ -70,30 +71,31 @@
    - 동의 화면이 어느 서비스의 무엇에 접근하게 되는지 대상마다 보여주는가 (`apps/web/src/lib/OidcConsentPage.svelte`).
    - 신뢰하는 쪽이 `sub`를 고정하도록 안내하는가.
    - 토큰을 캐시하지 않고 매번 새 `jti`로 발급하는 성질이 유지되는가 (`apps/api/src/oidc/token.ts:1-5`, `41`).
+9. 적은 요청으로 D1 하루 한도를 소진시키거나 저장 용량을 채워 모두의 토큰 발급을 막을 수 있는가? 소유자는 무료 티어 수준이라 DoS가 더 쉬우니 주의하라고 말한다. 요청 수만으로 한도를 채우는 공격은 `## out-of-scope`를 본다.
 
 ## out-of-scope
 
 아래는 저장소 자체의 서술을 옮긴 것이며, 어떤 것도 감사에서 면제하지 않는다.
 
-- 에이전트 토큰에 만료가 없는 것은 의도한 설계다 (`apps/api/SECURITY_NOTE.md:8-23`). 같은 문서는 근거로 "Tokens are pre-provisioned, not self-service"를 들지만, 지금은 로그인한 사용자가 직접 만들 수 있다 (`apps/api/src/routes/user.ts:118-158`).
-- D1에 접근할 수 있는 사람은 에이전트 토큰을 읽을 수 있다 (`apps/api/SECURITY_NOTE.md:110-111`).
-- CLI는 비상 철회를 위해 소유권 검사를 우회한다 (`apps/api/SECURITY_NOTE.md:61-62`).
-- 동의 링크는 재사용할 수 있고 일회용 상태가 없다 (`apps/api/SECURITY_NOTE.md:47-48`).
-- 저장소 문서는 정적 파일이 같은 출처에서 제공되므로 CSP 헤더가 더는 필요하지 않다고 본다 (`apps/api/SECURITY_NOTE.md:131-132`).
+- 에이전트 토큰에 만료가 없는 것은 의도한 설계다 (`apps/api/SECURITY_NOTE.md:8-20`). 토큰은 로그인한 사용자가 직접 만든다 (`apps/api/src/routes/user.ts:118-158`).
+- D1에 접근할 수 있는 사람은 에이전트 토큰을 읽을 수 있다 (`apps/api/SECURITY_NOTE.md:74-75`).
+- CLI는 비상 철회를 위해 소유권 검사를 우회한다 (`apps/api/SECURITY_NOTE.md:60-61`).
+- 동의 링크는 재사용할 수 있고 일회용 상태가 없다 (`apps/api/SECURITY_NOTE.md:44-45`).
+- KV 이전 스크립트(`migrate-kv-to-d1.ts`, `kv-to-d1.ts`)는 할 일을 마쳐 참고용으로만 남아 있고, 더는 보안 감사 대상이 아니라고 적혀 있다 (`apps/api/scripts/AGENTS.md:27`).
+- 하루 한도를 소진시키는 DoS: 소유자는 Cloudflare 자체 방어를 믿으며, 그 방어를 통과한 요청이 하루 10만 건을 채우면 자연재해로 받아들인다고 말한다. DoS를 완벽하게 막는 것은 기대하지 않는다.
 - 미해결로 적힌 일: 권한 검사가 생기기 전에 만들어진 동의의 처리, 동의의 `repo_mode`를 요청에 묶을지 여부 (`TODO.md:3-4`).
 - 배포자와 사용자에게 요구하는 것:
   - D1 읽기 복제와 Sessions API를 켜지 않는다 (`apps/api/AGENTS.md:91`).
   - `GITHUB_TOKEN`은 개발과 테스트에만 쓴다 (`README.md:44`).
   - `OIDC_ISSUER`를 바꾸지 않는다 (`apps/api/AGENTS.md:66`).
-  - WIF 공급자에는 항상 `sub` 조건을 걸고, `agent_id`나 `owner_github_id`에 권한을 걸지 않는다 (`README.md:115`).
-  - KV에서 옮긴 뒤 안정되면 이전 KV 네임스페이스를 지운다. 살아 있는 에이전트 토큰이 들어 있다 (`README.md:225`).
+  - WIF 공급자에는 항상 `sub` 조건을 걸고, `agent_id`나 `owner_github_id`에 권한을 걸지 않는다 (`README.md:115`). `agent_id`는 유일하지만 (`apps/api/migrations/0001_init.sql:9`), 지워진 이름은 다른 사람이 다시 등록할 수 있다.
+  - 이전 KV 네임스페이스를 지운다. 살아 있는 에이전트 토큰이 들어 있다 (`README.md:225`). 소유자는 KV 이전이 끝났다고 말한다. 소유자가 보여준 Cloudflare 대시보드에서 운영 Worker의 바인딩은 `ASSETS`, `DB`, `TOKEN_RATE_LIMITER` 셋이고 KV는 없다.
 
 ## production
 
-- `apps/`: `apps/api`는 Worker, 마이그레이션, 테스트, 스크립트이고 `apps/web`은 Svelte 화면이다. `apps/api/scripts`는 문서에 "not a source code for production"이라고 적혀 있지만 (`apps/api/scripts/AGENTS.md:1`), credential helper 파일은 사용자에게 그대로 배포된다 (`apps/api/scripts/AGENTS.md:31`).
+- `apps/`: `apps/api`는 Worker, 마이그레이션, 테스트, 스크립트이고 `apps/web`은 Svelte 화면이다. `apps/api/scripts`는 문서에 "not a source code for production"이라고 적혀 있지만 (`apps/api/scripts/AGENTS.md:1`), credential helper 파일은 사용자에게 그대로 배포된다 (`apps/api/scripts/AGENTS.md:33`).
 - `scripts/`: 린터 설정.
 - `.github/`: CI 워크플로. `concertypin/action`의 액션을 `@master`로 쓴다 (예: `.github/workflows/test-api.yml:24`). 운영 배포는 여기가 아니라 Cloudflare Workers Builds가 한다.
-- `.security-scan/`: 이전 스캔 결과.
 - `.vscode/`: 편집기 설정.
 
 ## facts
@@ -108,17 +110,24 @@
 노출을 바꾸는 기본값과 동작:
 
 - `GITHUB_TOKEN`이 설정되면 세션이 없는 요청도 `authGuard`를 통과해 그 토큰의 권한으로 처리된다 (`apps/api/src/middleware.ts:127-131`).
-- 요청 제한은 10초에 10회다 (`apps/api/wrangler.jsonc:48-57`). 바인딩이 없거나 오류가 나면 제한하지 않는다 (`apps/api/src/rate-limit.ts:11-18`).
+- 요청 제한은 10초에 10회다 (`apps/api/wrangler.jsonc:57-66`). 바인딩이 없거나 오류가 나면 제한하지 않는다 (`apps/api/src/rate-limit.ts:11-18`).
 - 에이전트 경로의 요청 제한은 토큰 인증 뒤에 적용된다 (`apps/api/src/routes/token.ts:88`, `150-155`). `/api/user/*`의 요청 제한: `apps/api/src/routes/user.ts`에서 찾지 못했다.
-- `OIDC_ISSUER`는 설정 파일에 있고, 서명 키까지 있어야 OIDC 기능이 켜진다 (`apps/api/wrangler.jsonc:28`, `apps/api/src/oidc/issuer.ts:85-103`). 배포본에 서명 키가 있는지는 이 출처로 알 수 없다.
+- `OIDC_ISSUER`는 설정 파일에 있고, 서명 키까지 있어야 OIDC 기능이 켜진다 (`apps/api/wrangler.jsonc:37`, `apps/api/src/oidc/issuer.ts:85-103`). 배포본에 서명 키가 있는지는 이 출처로 알 수 없다.
 - OIDC 대상은 허용 목록 방식이다. 일치하는 규칙이 없는 audience는 거절한다 (`apps/api/src/oidc/audience.ts:44-55`).
-- Workers 관측 기능이 켜져 있다 (`apps/api/wrangler.jsonc:21-23`). 동의 철회 때 저장소 이름과 권한을 로그에 남긴다 (`apps/api/src/routes/consent.ts:300-304`).
+- Workers 관측 기능이 켜져 있다 (`apps/api/wrangler.jsonc:30-32`). 동의 철회 때 저장소 이름과 권한을 로그에 남긴다 (`apps/api/src/routes/consent.ts:300-304`).
 - `POST /api/consent`의 500 응답은 "GitHub "로 시작하는 오류만 그대로 돌려주고, 나머지는 일반 문구로 바꾼다 (`apps/api/src/routes/consent.ts:235-251`). 그대로 돌려주는 GitHub 클라이언트 오류에는 GitHub 응답 본문이 최대 500자 들어간다 (`apps/api/src/github.ts:63-74`). 이 요청은 승인자 본인의 토큰으로 보낸 것이다.
 - OAuth 실패 메시지는 세션과 같은 키로 암호화해 브라우저에 돌려준다 (`apps/api/src/routes/oauth.ts:91-96`).
 - CSP, `X-Frame-Options`, `frame-ancestors` 설정: `apps/api/src/index.ts`, `apps/api/src/route.ts`, `apps/api/src/middleware.ts`, `apps/api/wrangler.jsonc`에서 찾지 못했다.
 - 저장소 존재 확인용 설치 토큰은 `administration: write`로, 저장소를 지정하지 않고 요청한다 (`apps/api/src/github/app.ts:255-259`). 에이전트에게 주는 토큰은 저장소 하나로 제한해 요청한다 (`apps/api/src/github/app.ts:239-244`).
 - 저장소 동의는 90일 뒤 만료된다 (`apps/api/src/token/consent-service.ts:15`). OIDC 동의 테이블에는 만료 열이 없다 (`apps/api/migrations/0001_init.sql:40-48`).
 - 저장소 동의를 철회하면 그 동의와 함께, 그 에이전트가 해당 저장소에 대해 가진 캐시 토큰을 모두 지운다 (`apps/api/src/token/consent-service.ts:272-301`). 에이전트가 이미 받아 간 토큰은 GitHub이 정한 만료 시각까지 유효하다. 이미 발급한 설치 토큰을 GitHub에서 폐기하는 호출: `apps/api/src/routes/consent.ts`, `apps/api/src/token/consent-service.ts`, `apps/api/src/github/app.ts`에서 찾지 못했다.
+- D1의 만료된 행은 읽을 때 `expires_at`으로 거른다 (`apps/api/src/token/consent-service.ts:46`, `67`, `246`, `apps/api/src/token/cache.ts:29`, `apps/api/src/github/app.ts:72`). 하루 한 번 cron이 만료된 동의, 토큰 캐시, GitHub 조회 캐시를 지운다 (`apps/api/src/db.ts:17-24`, `apps/api/wrangler.jsonc:54-56`).
+- GitHub 조회 캐시는 에이전트에 묶이지 않고 함께 쓴다 (`apps/api/migrations/0001_init.sql:62-67`). 설치 ID는 소유자 로그인 이름으로, 저장소 존재 여부는 `owner/repo`로 저장하고 7일 동안 쓴다 (`apps/api/src/github/app.ts:20`, `89`, `130`, `252`). 저장소 승인은 승인자의 현재 GitHub 권한으로 확인하지만 (`apps/api/src/routes/consent.ts:71-91`), 토큰은 캐시된 설치 ID로 발급할 수 있다 (`apps/api/src/github/app.ts:125-135`, `239-244`). 로그인 이름의 주인이 바뀌었을 때 이 캐시를 지우는 코드: `apps/api/src/github/app.ts`와 `apps/api/src/db.ts`에서 찾지 못했다.
+- 같은 에이전트, 저장소, 권한 조합의 동의는 한 행뿐이다 (`apps/api/migrations/0001_init.sql:35`). 다른 승인자가 다시 승인하면 승인자와 `repo_mode`가 새 값으로 바뀌고 (`apps/api/src/token/consent-service.ts:212-233`), 이전 승인자는 그 동의를 철회할 수 없게 된다 (`apps/api/src/token/consent-service.ts:278-300`).
+- 무료 티어 한도는 Worker 요청이 하루 10만 회, D1 읽기가 하루 500만 행, 쓰기가 하루 10만 행이다. 넘으면 UTC 자정까지 요청이나 쿼리가 실패한다 [Cloudflare Docs: Workers Limits, Workers Pricing, D1 Pricing].
+- `run_worker_first`에 적힌 경로의 요청은 Worker 요청 한도를 쓴다 (`apps/api/wrangler.jsonc:18-27`). 그 밖의 정적 파일 요청은 한도를 쓰지 않는다 [Cloudflare Docs: Static Assets Billing and Limitations]. 코드의 요청 제한은 Worker가 실행된 뒤에 적용되므로 이 한도를 지켜 주지 못한다.
+- 에이전트 경로는 잘못된 Bearer 토큰에도 요청 제한보다 먼저 D1을 조회한다 (`apps/api/src/middleware/agent-auth.ts:205-219`, `apps/api/src/routes/token.ts:88`, `150-155`). 사용자당 에이전트 수 제한: `apps/api/src/routes/user.ts`, `apps/api/src/middleware/agent-auth.ts`, `apps/api/migrations/0001_init.sql`에서 찾지 못했다.
+- 운영자용 CLI는 `--local`을 주지 않으면 운영 D1에 접근한다 (`apps/api/scripts/d1-cli.ts:43-53`). `list`는 에이전트 토큰을 원문으로 출력한다 (`apps/api/scripts/agent-token-manager.ts:66-79`). CLI로 만든 에이전트에는 소유자와 `uid`가 없어서 (`apps/api/scripts/agent-token-manager.ts:91-98`) 대시보드에서 철회할 수 없다 (`apps/api/src/middleware/agent-auth.ts:100-106`, `apps/api/src/routes/user.ts:170-173`).
 
 권한 검사:
 
@@ -127,8 +136,9 @@
 - 에이전트 소유권: 숫자 ID를 우선하고, ID가 없는 기록은 로그인 이름으로 비교한다 (`apps/api/src/middleware/agent-auth.ts:100-113`). 목록, OIDC 동의 목록, 철회에 쓴다 (`apps/api/src/routes/user.ts:87`, `98`, `171`).
 - OIDC 소유권: uid와 숫자 ID가 모두 있어야 한다 (`apps/api/src/middleware/agent-auth.ts:124-133`, `apps/api/src/routes/consent.ts:412`).
 - 저장소 승인 권한: `apps/api/src/routes/consent.ts:167`. 에이전트가 존재하는지도 확인한다 (`apps/api/src/routes/consent.ts:182`). 승인자가 그 에이전트의 소유자인지는 확인하지 않으며, 저장소 동의 화면은 URL의 `agent_id`만 보여준다 (`apps/web/src/lib/ConsentPage.svelte:169-177`).
-- 저장소 승인 링크에는 이름(`agent_id`)과 `uid`가 함께 들어 있고 (`apps/api/src/helpers.ts:46-66`), 서버는 그 이름을 지금 가진 에이전트의 `uid`와 같을 때만 승인한다 (`apps/api/src/routes/consent.ts:182-196`). `uid`가 없는 링크는 `uid`가 없는 에이전트(CLI로 만들었거나 `uid`가 생기기 전에 만든 것)에만 통한다. 대시보드에서 등록한 에이전트에는 항상 `uid`가 있으므로, 옛 링크로 이름의 새 주인이 권한을 받지 못한다.
+- 저장소 승인 링크에는 이름(`agent_id`)과 `uid`가 함께 들어 있고 (`apps/api/src/helpers.ts:46-66`), 서버는 그 이름을 지금 가진 에이전트의 `uid`와 같을 때만 승인한다 (`apps/api/src/routes/consent.ts:182-196`). `uid`가 없는 링크는 `uid`가 없는 에이전트(CLI로 만들었거나 `uid`가 생기기 전에 만든 것)에만 통한다. 대시보드에서 새로 등록한 에이전트에는 항상 `uid`가 붙으므로 (`apps/api/src/middleware/agent-auth.ts:74-89`), 옛 링크로 권한을 받지 못한다.
+  - 예외: `uid`가 없던 이름을 CLI로 다시 만들면 `uid`가 없는 옛 링크가 통한다 (`apps/api/scripts/agent-token-manager.ts:91-98`). CLI를 쓰려면 wrangler로 운영 D1에 접근할 수 있어야 하므로, 위 신뢰 대상에서 말한 경계 밖의 일이다.
 - 저장소 동의 철회: 승인자의 로그인 이름이 같거나 승인자 기록이 없으면 허용한다 (`apps/api/src/token/consent-service.ts:278-300`). 로그인 이름은 바뀔 수 있다.
 - Origin 검사: `Origin` 헤더가 있을 때만 비교한다 (`apps/api/src/routes/consent.ts:102-105`, `261-264`, `436-439`). `/api/user/agent/create`와 `/api/user/agent/revoke`의 Origin 검사: `apps/api/src/routes/user.ts`에서 찾지 못했다.
 
-읽지 않음: 이름이 비밀값을 나타내는 일부 파일. `apps/api/tests`는 읽지 않았고, `apps/web/src/lib/HomePage.svelte`와 `apps/api/scripts/install-credential-helper.ts`는 검색만 했다.
+읽지 않음: 이름이 비밀값을 나타내는 일부 파일. `apps/api/tests`에서는 `unit/db.test.ts`와 `unit/security/agent-id-reuse.test.ts`만 읽었다. `apps/api/scripts/deplodash-credential-helper.ts`는 앞부분만 읽었고, `apps/api/scripts/install-credential-helper.ts`는 검색만 했다. GitHub 이슈는 읽지 않았다. 2026-12-24에 갱신했다.

@@ -87,8 +87,8 @@ async function readOidcRequest(
     if (!audience) return c.json({ error: UNSUPPORTED_AUDIENCE }, 400);
     const agentUid = info.uid;
     if (!agentUid) return c.json({ error: LEGACY_AGENT }, 409);
-    // Keyed by uid, and namespaced: agent_id is user-chosen and not unique
-    // across owners, so it would let one user throttle another's agent.
+    // Keyed by uid, and namespaced: agent_id is a user-chosen name that can
+    // pass to another user, and must not collide with other limiter keys.
     if (await isRateLimited(c.env.TOKEN_RATE_LIMITER, `oidc:${agentUid}`)) {
         return c.json({ error: "Rate limited. Try again later." }, 429);
     }

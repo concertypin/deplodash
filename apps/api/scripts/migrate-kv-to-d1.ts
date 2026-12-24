@@ -1,6 +1,9 @@
 /**
  * One-off migration of agent tokens and consents from Workers KV to D1.
  *
+ * NOTE: the migration is done and this is kept for reference only. It is no
+ * longer maintained or covered by security reviews.
+ *
  * Usage (from apps/api, after `wrangler d1 migrations apply`):
  *   node scripts/migrate-kv-to-d1.ts --namespace-id <id> [--local]           # dry run
  *   node scripts/migrate-kv-to-d1.ts --namespace-id <id> [--local] --apply

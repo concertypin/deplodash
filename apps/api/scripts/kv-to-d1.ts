@@ -2,6 +2,9 @@
  * Pure conversion from the old KV layout to D1 rows, used by
  * `migrate-kv-to-d1.ts`. No I/O, so it can be tested on its own.
  *
+ * NOTE: the migration is done and this is kept for reference only. It is no
+ * longer maintained or covered by security reviews.
+ *
  * Old layout (values are JSON):
  *   agent_tokens:<token>                    → agent record
  *   consent:<agentId>:<repo>:<scopesHash>   → consent record, 90-day TTL
