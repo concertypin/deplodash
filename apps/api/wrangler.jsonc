@@ -15,7 +15,16 @@
         "directory": "../web/dist",
         "binding": "ASSETS",
         "not_found_handling": "single-page-application",
-        "run_worker_first": true
+        "run_worker_first": [
+            "/api/*",
+            "/auth/github",
+            "/callback",
+            "/logout",
+            "/docs",
+            "/openapi.json",
+            "/llms.txt",
+            "/.well-known/*"
+        ]
     },
     "send_metrics": false,
     "observability": {

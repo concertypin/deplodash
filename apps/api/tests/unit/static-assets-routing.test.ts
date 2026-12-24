@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as z from "zod";
+import app from "@/index";
 import workerConfigText from "@root/apps/api/wrangler.jsonc?raw";
 
 const workerConfigSchema = z.object({
@@ -7,19 +8,41 @@ const workerConfigSchema = z.object({
         directory: z.literal("../web/dist"),
         binding: z.literal("ASSETS"),
         not_found_handling: z.literal("single-page-application"),
-        run_worker_first: z.literal(true),
+        run_worker_first: z.array(z.string()),
     }),
 });
 
-describe("Cloudflare static asset routing", () => {
-    it("runs the Worker before serving navigation assets", () => {
-        const config = workerConfigSchema.parse(JSON.parse(workerConfigText));
+const { run_worker_first: patterns } = workerConfigSchema.parse(
+    JSON.parse(workerConfigText)
+).assets;
 
-        expect(config.assets).toMatchObject({
-            directory: "../web/dist",
-            binding: "ASSETS",
-            not_found_handling: "single-page-application",
-            run_worker_first: true,
-        });
+/** Whether Cloudflare hands `path` to the Worker (`*` only ever ends a pattern). */
+function runsWorker(path: string): boolean {
+    return patterns.some((pattern) =>
+        pattern.endsWith("*")
+            ? path.startsWith(pattern.slice(0, -1))
+            : path === pattern
+    );
+}
+
+describe("Cloudflare static asset routing", () => {
+    // Any other path gets the SPA's index.html without running the Worker, so
+    // a route missing from `run_worker_first` would silently stop working.
+    it("runs the Worker for every route it defines", () => {
+        const paths = new Set(
+            app.routes.map(({ path }) => path).filter((path) => path !== "/*")
+        );
+        expect(paths).toContain("/callback");
+        expect([...paths].filter((path) => !runsWorker(path))).toEqual([]);
+    });
+
+    it.each([
+        "/",
+        "/auth/consent",
+        "/auth/oidc-consent",
+        "/assets/index-123.js",
+        "/vite.svg",
+    ])("serves %s without running the Worker", (path) => {
+        expect(runsWorker(path)).toBe(false);
     });
 });
