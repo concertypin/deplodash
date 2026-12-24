@@ -189,6 +189,8 @@ Run these from `apps/api`. For local development, run `pnpm db:migrate:local` th
 
 ### Moving from KV
 
+These scripts did their job for the main deployment and are no longer maintained or audited.
+
 Deployments from before D1 keep agent tokens and consents in a KV namespace. After creating the database and applying migrations, but before deploying:
 
 ```sh

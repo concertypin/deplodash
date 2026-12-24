@@ -147,7 +147,7 @@ curl -sS https://sts.googleapis.com/v1/token \
 
 The returned federated access token works directly for resources granted to your `principal://…/subject/agent:<uid>`. If your owner set up service account impersonation instead, call `POST https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/<email>:generateAccessToken` with it.
 
-Claims: `iss`, `sub` (`agent:<uid>`, stable for the life of your agent token), `aud`, `iat`, `nbf`, `exp`, `jti`, `agent_id`, and `owner_github_id` when known. Only `sub` identifies you: `agent_id` is not unique across Deplodash users.
+Claims: `iss`, `sub` (`agent:<uid>`, stable for the life of your agent token), `aud`, `iat`, `nbf`, `exp`, `jti`, `agent_id`, and `owner_github_id` when known. Only `sub` identifies you: once your agent token is revoked, someone else can register the same `agent_id`.
 
 ### GET /api/user/token — Return the signed-in user OAuth token
 

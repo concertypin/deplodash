@@ -54,8 +54,8 @@ granter can revoke one. Records without a granter can be revoked by any user.
 
 Users can revoke their own tokens via the dashboard. Revocation is enforced
 by ownership check: only the user who created the token can revoke it, compared
-by numeric GitHub ID (`created_by_id`), or by login for records without one.
-Cross-user revocation returns 403.
+by numeric GitHub ID (`created_by_id`). Agents without one, created through the
+CLI, can only be revoked there. Cross-user revocation returns 403.
 
 The CLI script (`scripts/agent-token-manager.ts`) can still bypass ownership
 for emergency revocation by an operator with D1 access.
@@ -69,7 +69,8 @@ Cloudflare Workers logs capture HTTP-level request metadata for audit.
 **Status**: Current design.
 
 - Queries always reach the D1 primary, so revoking an agent token or a consent
-  applies to the very next request. Enabling read replication would undo this.
+  applies to the very next request. Reading from a replica (read replication
+  with the Sessions API) would undo this.
 - `agent_id` is unique in the database, not only checked by the dashboard.
 - Agent tokens are stored in plain text because the dashboard shows them again.
   Anyone with D1 access to the account can read them.
@@ -85,5 +86,8 @@ Cloudflare Workers logs capture HTTP-level request metadata for audit.
 **Status**: Current design.
 
 `/api/token` only passes on messages listed in `KNOWN_SAFE_ERRORS`; agents get a
-generic message for anything else. `POST /api/consent` also passes on GitHub's own
-errors, as they come from the approver's own request.
+generic message for anything else. The list matches only the start of a message,
+so errors in `src/github/app.ts` must not contain GitHub's response body.
+
+`POST /api/consent` also passes on GitHub's own errors, as they come from the
+approver's own request.

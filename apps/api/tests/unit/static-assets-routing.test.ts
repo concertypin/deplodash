@@ -8,7 +8,8 @@ const workerConfigSchema = z.object({
         directory: z.literal("../web/dist"),
         binding: z.literal("ASSETS"),
         not_found_handling: z.literal("single-page-application"),
-        run_worker_first: z.array(z.string()),
+        // `!` exceptions are not supported by `runsWorker` below.
+        run_worker_first: z.array(z.string().startsWith("/")),
     }),
 });
 
@@ -35,6 +36,14 @@ describe("Cloudflare static asset routing", () => {
         expect(paths).toContain("/callback");
         expect([...paths].filter((path) => !runsWorker(path))).toEqual([]);
     });
+
+    // Not routes, but they must get the Worker's 404 instead of the SPA.
+    it.each(["/api", "/api/unknown", "/.well-known", "/.well-known/unknown"])(
+        "runs the Worker for %s",
+        (path) => {
+            expect(runsWorker(path)).toBe(true);
+        }
+    );
 
     it.each([
         "/",
