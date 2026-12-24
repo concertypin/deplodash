@@ -85,8 +85,6 @@ export const scopeCategories: {
                 id: "secrets:write",
                 description: "Manage repository secrets & variables",
             },
-            { id: "members:read", description: "View collaborators" },
-            { id: "members:write", description: "Manage collaborators" },
         ],
     },
     {

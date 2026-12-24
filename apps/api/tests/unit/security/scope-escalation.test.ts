@@ -64,6 +64,11 @@ describe("Direct consent scope validation", () => {
         expect(response.status).toBe(400);
     });
 
+    it("rejects organization permissions, which reach beyond the repository", async () => {
+        const response = await postConsent("members:write");
+        expect(response.status).toBe(400);
+    });
+
     it("allows a direct approval to be repeated without one-time state", async () => {
         const first = await postConsent("contents:read");
         const second = await postConsent("contents:read");

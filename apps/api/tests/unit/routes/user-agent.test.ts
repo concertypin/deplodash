@@ -102,21 +102,24 @@ describe("User agent token management", () => {
                 "user-token-1",
                 "agent-alpha",
                 "Agent Alpha",
-                "testuser"
+                "testuser",
+                1
             );
             await registerAgentToken(
                 env.DB,
                 "user-token-2",
                 "agent-beta",
                 "Agent Beta",
-                "anotheruser"
+                "anotheruser",
+                2
             );
             await registerAgentToken(
                 env.DB,
                 "user-token-3",
                 "agent-gamma",
                 undefined,
-                "testuser"
+                "testuser",
+                1
             );
 
             const { app, authEnv } = makeApp();
@@ -206,7 +209,8 @@ describe("User agent token management", () => {
                 "existing-owner-token",
                 "shared-agent",
                 "Existing Agent",
-                "anotheruser"
+                "anotheruser",
+                2
             );
 
             const { app, authEnv } = makeApp();
@@ -262,7 +266,8 @@ describe("User agent token management", () => {
                 "token-to-revoke",
                 "revocable-agent",
                 "Revocable",
-                "testuser"
+                "testuser",
+                1
             );
 
             const { app, authEnv } = makeApp();
@@ -289,7 +294,8 @@ describe("User agent token management", () => {
                 "other-user-token",
                 "other-agent",
                 "Other",
-                "anotheruser"
+                "anotheruser",
+                2
             );
 
             const { app, authEnv } = makeApp();

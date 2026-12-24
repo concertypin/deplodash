@@ -3,7 +3,6 @@ import { env } from "cloudflare:workers";
 import { createExecutionContext } from "cloudflare:test";
 import app from "@/index";
 import { nowSeconds } from "@/db";
-import { GitHubApp } from "@/github/app";
 import { TokenService } from "@/token/service";
 import { clearDb, insertAgent, makeBaseEnv, seedAgents } from "@tests/helpers";
 
@@ -25,9 +24,6 @@ describe("scheduled cleanup", () => {
                 "ghs_x",
                 future
             );
-            await env.DB.prepare("INSERT INTO github_cache VALUES (?, '1', ?)")
-                .bind(repo, nowSeconds() + 60)
-                .run();
         }
         // Close to now on both sides: the cleanup must not run ahead either.
         const expired = nowSeconds() - 1;
@@ -36,7 +32,6 @@ describe("scheduled cleanup", () => {
             [
                 ["consents", "repo_key"],
                 ["token_cache", "repo_key"],
-                ["github_cache", "key"],
             ].map(([table, column]) =>
                 env.DB.prepare(
                     `UPDATE ${table}
@@ -58,34 +53,12 @@ describe("scheduled cleanup", () => {
         for (const [table, column] of [
             ["consents", "repo_key"],
             ["token_cache", "repo_key"],
-            ["github_cache", "key"],
         ]) {
             const { results } = await env.DB.prepare(
                 `SELECT ${column} AS name FROM ${table}`
             ).all();
             expect(results).toEqual([{ name: "live/repo" }]);
         }
-    });
-});
-
-describe("GitHub lookup cache", () => {
-    it("serves a cached installation ID without calling GitHub", async () => {
-        await clearDb(env.DB);
-        await seedAgents(env.DB, "agent");
-        await env.DB.prepare("INSERT INTO github_cache VALUES (?, '42', ?)")
-            .bind("installation_id::myorg", nowSeconds() + 60)
-            .run();
-        // The key is not parseable, so any GitHub call would reject.
-        const gh = new GitHubApp("1", "not-a-key", env.DB);
-        expect(await gh.resolveInstallationId("myorg")).toBe("42");
-        await expect(gh.resolveInstallationId("other")).rejects.toThrow(/key/i);
-
-        await env.DB.prepare("UPDATE github_cache SET expires_at = 1").run();
-        await expect(
-            new GitHubApp("1", "not-a-key", env.DB).resolveInstallationId(
-                "myorg"
-            )
-        ).rejects.toThrow(/key/i);
     });
 });
 

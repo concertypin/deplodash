@@ -142,7 +142,7 @@ export const tokenRouter = new Hono<HonoEnv>().post(
         }
 
         try {
-            const gh = new GitHubApp(appId, privateKey, c.env.DB);
+            const gh = new GitHubApp(appId, privateKey);
             const tokenService = new TokenService(c.env.DB);
             const agentId = c.get("agent_id")!;
             const agentUid = c.get("agent")!.info.uid;
