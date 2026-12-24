@@ -63,6 +63,7 @@ void test("sqlLiteral escapes quotes and rejects what SQL cannot hold", () => {
     assert.equal(sqlLiteral(42), "42");
     assert.throws(() => sqlLiteral(Number.NaN));
     assert.throws(() => sqlLiteral("a\0b"));
+    assert.throws(() => sqlLiteral("a\ud800"));
 });
 
 void test("decodes characters split across output chunks", async () => {
@@ -214,6 +215,13 @@ void test("skips agents whose uid could not be an OIDC subject", () => {
     const result = convert([agent("t", "a", { uid: "too-short" })], NOW);
     assert.deepEqual(result.agents, []);
     assert.equal(result.skipped.length, 1);
+});
+
+void test("keeps control characters of key names out of its messages", () => {
+    const { skipped } = convert([consent("a\u001b[2K\r\nfake:o/r:h")], NOW);
+    assert.equal(skipped.length, 1);
+    // oxlint-disable-next-line no-control-regex
+    assert.doesNotMatch(skipped[0]!, /[\u0000-\u001f]/);
 });
 
 void test("skips malformed, unowned and expired records", () => {

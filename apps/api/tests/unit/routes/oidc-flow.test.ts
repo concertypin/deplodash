@@ -856,6 +856,28 @@ describe("agent ownership", () => {
         expect(await verifyAgentToken(env.DB, agent)).not.toBeNull();
     });
 
+    it("answers like for a foreign agent when it is revoked during the approval", async () => {
+        const agent = await createAgent();
+        const uid = await uidOf(agent);
+        const grant = OidcConsentService.prototype.grant;
+        const spy = vi
+            .spyOn(OidcConsentService.prototype, "grant")
+            .mockImplementation(async function (
+                this: OidcConsentService,
+                params
+            ) {
+                await revokeAgentToken(env.DB, agent);
+                return grant.call(this, params);
+            });
+        const res = await postConsent("/api/consent/oidc", {
+            agent_uid: uid,
+            audience: AUDIENCE,
+        });
+        spy.mockRestore();
+        expect(res.status).toBe(403);
+        expect(await listOidcConsents(uid)).toEqual([]);
+    });
+
     it("returns 401 without a session", async () => {
         const agent = await createAgent();
         const res = await postConsent(

@@ -54,6 +54,11 @@ const oidcConsentSchema = z.object({
     granted_at: z.string().min(1),
 });
 
+/** Key names hold user input: keep control characters out of the terminal. */
+function quoted(name: string): string {
+    return JSON.stringify(name);
+}
+
 type Row = Record<string, string | number | null>;
 
 export type Conversion = {
@@ -130,33 +135,33 @@ function convertConsents(
         const repo = parts.pop();
         const agentId = parts.join(":");
         if (!agentId || !repo || !scopesHash) {
-            result.skipped.push(`consent without an agent_id: ${name}`);
+            result.skipped.push(`consent without an agent_id: ${quoted(name)}`);
             continue;
         }
         const parsed = consentSchema.safeParse(value);
         if (!parsed.success) {
-            result.skipped.push(`malformed consent: ${name}`);
+            result.skipped.push(`malformed consent: ${quoted(name)}`);
             continue;
         }
         if (expiration !== undefined && expiration <= now) {
-            result.skipped.push(`expired consent: ${name}`);
+            result.skipped.push(`expired consent: ${quoted(name)}`);
             continue;
         }
         // KV kept consents after a revocation, for the next agent of that name.
         const agentCreatedAt = createdAt.get(agentId);
         if (agentCreatedAt === undefined) {
-            result.skipped.push(`consent of a revoked agent: ${name}`);
+            result.skipped.push(`consent of a revoked agent: ${quoted(name)}`);
             continue;
         }
         if (parsed.data.granted_at < agentCreatedAt) {
             result.skipped.push(
-                `consent older than the agent (granted to an earlier one of that name): ${name}`
+                `consent older than the agent (granted to an earlier one of that name): ${quoted(name)}`
             );
             continue;
         }
         if (expiration === undefined) {
             result.notes.push(
-                `consent had no expiry, now expires in 90 days: ${name}`
+                `consent had no expiry, now expires in 90 days: ${quoted(name)}`
             );
         }
         const row: Row = {
@@ -175,7 +180,7 @@ function convertConsents(
         const other = byKey.get(key);
         if (other) {
             result.notes.push(
-                `same consent under two repository casings, kept the newest: ${name}`
+                `same consent under two repository casings, kept the newest: ${quoted(name)}`
             );
             if (String(other.granted_at) >= String(row.granted_at)) continue;
         }
@@ -192,9 +197,11 @@ function convertOidcConsents(entries: KvEntry[], result: Conversion): void {
             !parsed.success ||
             !name.startsWith(`oidc_consent:${parsed.data.agent_uid}:`)
         ) {
-            result.skipped.push(`malformed OIDC consent: ${name}`);
+            result.skipped.push(`malformed OIDC consent: ${quoted(name)}`);
         } else if (!uids.has(parsed.data.agent_uid)) {
-            result.skipped.push(`OIDC consent of a revoked agent: ${name}`);
+            result.skipped.push(
+                `OIDC consent of a revoked agent: ${quoted(name)}`
+            );
         } else {
             result.oidcConsents.push(parsed.data);
         }

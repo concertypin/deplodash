@@ -89,7 +89,7 @@ async function readKv(namespace: string): Promise<KvEntry[]> {
                         // The rest of an agent_tokens key is the token.
                         name.startsWith("agent_tokens:")
                             ? `${name.slice(0, "agent_tokens:".length + 6)}…`
-                            : name
+                            : JSON.stringify(name)
                     );
                     continue;
                 }
@@ -147,10 +147,10 @@ async function countRows(): Promise<Record<string, number>> {
 }
 
 /**
- * List what D1 has and KV has not. Anyone may revoke on the old version until
- * the new one is live, and D1 would keep accepting what they revoked.
+ * Compare D1 with KV. Until the new version is live, anyone may still change
+ * KV, and D1 would keep accepting what they revoked or narrowed.
  */
-async function reportRevoked(namespace: string): Promise<void> {
+async function reportDifferences(namespace: string): Promise<void> {
     const now = Math.floor(Date.now() / 1000);
     const kv = convert(await readKv(namespace), now);
     const [agents, consents, oidcConsents] = [
@@ -158,7 +158,7 @@ async function reportRevoked(namespace: string): Promise<void> {
             "SELECT token, agent_id, created_at FROM agents"
         ),
         await queryD1<Record<string, string>>(
-            `SELECT agent_id, repo_key, scopes_hash, scopes, granted_at FROM consents WHERE expires_at > ${now}`
+            `SELECT agent_id, repo_key, scopes_hash, scopes, repo_mode, granted_at FROM consents WHERE expires_at > ${now}`
         ),
         await queryD1<Record<string, string>>(
             "SELECT agent_uid, agent_id, audience, granted_at FROM oidc_consents"
@@ -172,13 +172,37 @@ async function reportRevoked(namespace: string): Promise<void> {
     ): void => {
         const keyOf = (row: Record<string, unknown>) =>
             JSON.stringify(key.map((column) => row[column]));
-        const known = new Set(kvRows.map(keyOf));
-        const extra = d1Rows.filter((row) => !known.has(keyOf(row)));
-        console.log(`${label} in D1 but not in KV: ${extra.length}`);
-        for (const { token, ...row } of extra) {
-            const prefix = token ? `token ${token.slice(0, 6)}… ` : "";
-            console.log(`  ${prefix}${JSON.stringify(row)}`);
-        }
+        const print = (title: string, rows: Array<Record<string, unknown>>) => {
+            console.log(`${label} ${title}: ${rows.length}`);
+            for (const { token, ...row } of rows) {
+                const prefix =
+                    typeof token === "string"
+                        ? `token ${token.slice(0, 6)}… `
+                        : "";
+                console.log(`  ${prefix}${JSON.stringify(row)}`);
+            }
+        };
+        const inKv = new Map(kvRows.map((row) => [keyOf(row), row]));
+        const inD1 = new Set(d1Rows.map(keyOf));
+        print(
+            "in D1 but not in KV",
+            d1Rows.filter((row) => !inKv.has(keyOf(row)))
+        );
+        print(
+            "granted again in KV since (KV version shown)",
+            d1Rows.flatMap((row) => {
+                const kvRow = inKv.get(keyOf(row));
+                const grantedAt = kvRow?.granted_at;
+                return typeof grantedAt === "string" &&
+                    grantedAt > (row.granted_at ?? "")
+                    ? [kvRow!]
+                    : [];
+            })
+        );
+        print(
+            "in KV but not in D1",
+            kvRows.filter((row) => !inD1.has(keyOf(row)))
+        );
     };
     report("agents", agents, kv.agents, ["token"]);
     report("consents", consents, kv.consents, [
@@ -191,13 +215,13 @@ async function reportRevoked(namespace: string): Promise<void> {
         "audience",
     ]);
     console.log(
-        "Entries dated before the deploy were revoked during the switch: revoke " +
-            "them again. Later ones are new. Nothing was written."
+        'What to do with these: "Moving from KV" in the README. KV can lag by a ' +
+            "minute, so run this again a few minutes after the deploy. Nothing was written."
     );
 }
 
 async function main(namespace: string): Promise<void> {
-    if (verify) return reportRevoked(namespace);
+    if (verify) return reportDifferences(namespace);
     const before = await countRows();
     if (Object.values(before).some((n) => n > 0)) {
         throw new Error(

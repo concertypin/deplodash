@@ -195,16 +195,32 @@ Deployments from before D1 keep agent tokens and consents in a KV namespace. Aft
 # Dry run: shows what would be migrated or skipped, writes nothing
 node scripts/migrate-kv-to-d1.ts --namespace-id <old KV namespace ID>
 
+# Build first: this keeps the switch below short
+pnpm run build
+
 # Migrate, then deploy right away
 node scripts/migrate-kv-to-d1.ts --namespace-id <old KV namespace ID> --apply
 pnpm run deploy
 
-# Lists what was revoked in KV between --apply and the end of the deploy
+# A few minutes after the deploy: lists what changed in KV during the switch
 node scripts/migrate-kv-to-d1.ts --namespace-id <old KV namespace ID> --verify
 ```
 
-- Do not issue, approve or revoke anything between `--apply` and the end of the deploy: those changes would only reach KV. Other users still can, so run `--verify` afterwards and revoke what it lists.
+- Do not issue, approve or revoke anything between `--apply` and the end of the deploy: those changes would only reach KV. Other users still can, so run `--verify` afterwards. For entries dated before the deploy:
+  - "in D1 but not in KV" was revoked: delete it from D1 as below.
+  - "granted again in KV since" may have been narrowed to existing repositories (`repo_mode`): delete it from D1, and the agent will ask for approval again.
+  - "in KV but not in D1" was issued or approved during the switch and is lost, unless it was revoked after the deploy: it has to be created again.
+
+  You cannot revoke other users' consents in the dashboard, so delete the rows with `pnpm wrangler d1 execute deplodash --remote --command "<SQL>"`. Deleting an agent also deletes its consents. Agent IDs are chosen by users: mind the quoting.
+
+  ```sql
+  DELETE FROM agents WHERE agent_id = '…' AND created_at = '…';
+  DELETE FROM consents WHERE agent_id = '…' AND repo_key = '…' AND scopes_hash = '…';
+  DELETE FROM oidc_consents WHERE agent_uid = '…' AND audience = '…';
+  ```
+
 - Consents older than the current agent of that name are skipped, as they may have been granted to someone else's agent. After replacing a token under the same ID, its owner has to approve again.
+- If the deploy fails, or after rolling back, empty D1 while the old version is live (`DELETE FROM agents;`, which cascades) and start over with `--apply`. Otherwise what was revoked in KV in the meantime comes back.
 - KV is left untouched, so you can roll back, losing what was created or approved since. Tokens and consents revoked after the move are still valid in KV; revoke them again if you do.
 - Delete the namespace once the new version has proven itself. It still contains live agent tokens.
 

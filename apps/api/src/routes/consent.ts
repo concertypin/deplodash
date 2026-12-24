@@ -219,10 +219,7 @@ export const consentRouter = new Hono<HonoEnv>()
             return c.json({ status: "ok" });
         } catch (err: unknown) {
             // The agent was revoked after the check above.
-            if (
-                err instanceof Error &&
-                err.message.includes("FOREIGN KEY constraint failed")
-            ) {
+            if (isMissingAgentError(err)) {
                 return c.json({ error: "Agent not found" }, 404);
             }
             console.error("consent: failed to grant consent", err);
@@ -319,6 +316,8 @@ export const consentRouter = new Hono<HonoEnv>()
                     grantedBy: user.login,
                 });
             } catch (err: unknown) {
+                // The agent was revoked after the guard looked it up.
+                if (isMissingAgentError(err)) return c.json(NOT_OWNER, 403);
                 console.error("consent: failed to grant OIDC consent", err);
                 return c.json({ error: "Failed to grant consent" }, 500);
             }
@@ -359,6 +358,14 @@ export const consentRouter = new Hono<HonoEnv>()
             return c.json({ agent_id: info.agent_id, label: info.label });
         }
     );
+
+/** Whether D1 refused a consent because its agent no longer exists. */
+function isMissingAgentError(err: unknown): boolean {
+    return (
+        err instanceof Error &&
+        err.message.includes("FOREIGN KEY constraint failed")
+    );
+}
 
 const NOT_OWNER = {
     error: "Only the agent's owner can change its OIDC access",

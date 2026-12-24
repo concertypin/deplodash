@@ -4,6 +4,7 @@
 
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
+import { rmSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -21,6 +22,10 @@ export function sqlLiteral(value: string | number | null): string {
             throw new Error(`Not a safe integer: ${value}`);
         }
         return String(value);
+    }
+    // Written to a file as UTF-8, an unpaired surrogate becomes another character.
+    if (!value.isWellFormed()) {
+        throw new Error("Unpaired surrogate in a SQL value");
     }
     // SQLite stops reading a statement at NUL.
     if (value.includes("\0")) throw new Error("NUL byte in a SQL value");
@@ -46,6 +51,8 @@ export async function runNode(args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
         const proc = spawn(process.execPath, args, {
             stdio: ["ignore", "pipe", "pipe"],
+            // Its log files would collect every user's tokens.
+            env: { ...process.env, WRANGLER_WRITE_LOGS: "false" },
         });
         let out = "";
         let err = "";
@@ -72,11 +79,19 @@ export async function withPrivateFile<T>(
 ): Promise<T> {
     // mkdtemp creates the directory with mode 0700
     const dir = await mkdtemp(join(tmpdir(), "deplodash-"));
+    // `finally` does not run when a signal ends the process.
+    const abort = (): never => {
+        rmSync(dir, { recursive: true, force: true });
+        process.exit(1);
+    };
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+    for (const signal of signals) process.once(signal, abort);
     try {
         const path = join(dir, name);
         await writeFile(path, content, { mode: 0o600 });
         return await use(path);
     } finally {
         await rm(dir, { recursive: true, force: true });
+        for (const signal of signals) process.off(signal, abort);
     }
 }

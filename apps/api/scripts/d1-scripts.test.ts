@@ -8,6 +8,7 @@ import {
     copyFileSync,
     mkdirSync,
     mkdtempSync,
+    readdirSync,
     readFileSync,
     rmSync,
     symlinkSync,
@@ -22,6 +23,8 @@ const FAKE_WRANGLER = `
 const fs = require("node:fs");
 const { DatabaseSync } = require("node:sqlite");
 const args = process.argv.slice(2);
+// The real one appends all it prints to a log file unless told not to.
+if (process.env.WRANGLER_WRITE_LOGS !== "false") throw new Error("would log tokens");
 const after = (flag) => args[args.indexOf(flag) + 1];
 if (args[0] === "kv") {
     const kv = JSON.parse(fs.readFileSync(process.env.FAKE_KV, "utf8"));
@@ -40,6 +43,11 @@ if (args[0] === "kv") {
 } else {
     const db = new DatabaseSync(process.env.FAKE_D1);
     if (args.includes("--file")) {
+        if (process.env.FAKE_INTERRUPT) {
+            process.kill(process.ppid, "SIGINT");
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+            process.exit(1);
+        }
         const sql = fs.readFileSync(after("--file"), "utf8");
         // Someone else's identical command, in the same millisecond.
         if (process.env.FAKE_RACE) db.exec(sql.replace(/[0-9a-f]{48}/, "winner"));
@@ -66,6 +74,7 @@ function setUp(t: TestContext, kv: Record<string, unknown> = {}) {
             join(dir, "scripts", name)
         );
     }
+    mkdirSync(join(dir, "tmp"));
     writeFileSync(join(dir, "package.json"), '{"type":"module"}');
     mkdirSync(join(dir, "node_modules/wrangler/bin"), { recursive: true });
     writeFileSync(join(dir, "node_modules/wrangler/package.json"), "{}");
@@ -102,6 +111,9 @@ function setUp(t: TestContext, kv: Record<string, unknown> = {}) {
                     ...process.env,
                     FAKE_KV: join(dir, "kv.json"),
                     FAKE_D1: join(dir, "d1.sqlite"),
+                    // Where the scripts put their private files.
+                    TMPDIR: join(dir, "tmp"),
+                    TEMP: join(dir, "tmp"),
                     ...env,
                 },
             }
@@ -110,6 +122,7 @@ function setUp(t: TestContext, kv: Record<string, unknown> = {}) {
     };
     return {
         db,
+        temporaryFiles: () => readdirSync(join(dir, "tmp")),
         manage: (args: string[], env?: Record<string, string>) =>
             run("agent-token-manager.ts", args, env),
         migrate: (args: string[], env?: Record<string, string>) =>
@@ -192,6 +205,54 @@ void test("migrate refuses a local listing that may be cut off", (t) => {
     const remote = migrate(["--apply"]);
     assert.equal(remote.status, 0, remote.output);
     assert.equal(tokens().length, 1001);
+});
+
+void test("private files are deleted, also when interrupted", (t) => {
+    const { migrate, temporaryFiles } = setUp(t, agents(1));
+    // Windows has no SIGINT to send: the script would just be killed.
+    if (process.platform !== "win32") {
+        assert.equal(migrate(["--apply"], { FAKE_INTERRUPT: "1" }).status, 1);
+        assert.deepEqual(temporaryFiles(), []);
+    }
+    assert.equal(migrate(["--apply"]).status, 0);
+    assert.deepEqual(temporaryFiles(), []);
+});
+
+void test("--verify shows consents that changed and what D1 lacks", (t) => {
+    const consent = (granted_at: string, repo_mode: string) => ({
+        repo: "o/r",
+        scopes: "contents:read",
+        granted_at,
+        repo_mode,
+    });
+    const kv = {
+        ...agents(2),
+        "consent:agent-0:o/r:narrowed": consent("2026-03-01", "existing-only"),
+        "consent:agent-0:o/r:same": consent("2026-02-01", "existing-only"),
+        "consent:agent-0:o/r:renewed": consent("2026-02-01", "existing-only"),
+    };
+    const { db, migrate } = setUp(t, kv);
+    db.exec(
+        "INSERT INTO agents (token, agent_id, label, created_at) VALUES ('token-0', 'agent-0', '', 'x')"
+    );
+    for (const [hash, grantedAt] of [
+        ["narrowed", "2026-02-01"],
+        ["same", "2026-02-01"],
+        ["renewed", "2026-03-01"], // approved after the deploy
+    ]) {
+        db.prepare(
+            `INSERT INTO consents (agent_id, repo_key, scopes_hash, repo, scopes, granted_at, repo_mode, expires_at)
+             VALUES ('agent-0', 'o/r', ?, 'o/r', 'contents:read', ?, 'create-if-missing', 99999999999)`
+        ).run(hash!, grantedAt!);
+    }
+    const { status, output } = migrate(["--verify"]);
+    assert.equal(status, 0, output);
+    assert.match(
+        output,
+        /consents granted again in KV since .*: 1\n.*"narrowed".*"existing-only"/
+    );
+    assert.match(output, /consents in D1 but not in KV: 0/);
+    assert.match(output, /agents in KV but not in D1: 1\n.*"agent-1"/);
 });
 
 void test("--verify lists what is no longer in KV and writes nothing", (t) => {
