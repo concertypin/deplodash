@@ -29,17 +29,21 @@ describe("scheduled cleanup", () => {
                 .bind(repo, nowSeconds() + 60)
                 .run();
         }
-        await env.DB.batch([
-            env.DB.prepare(
-                "UPDATE consents SET expires_at = 1 WHERE repo_key = 'old/repo'"
-            ),
-            env.DB.prepare(
-                "UPDATE token_cache SET expires_at = 1 WHERE repo_key = 'old/repo'"
-            ),
-            env.DB.prepare(
-                "UPDATE github_cache SET expires_at = 1 WHERE key = 'old/repo'"
-            ),
-        ]);
+        // Close to now on both sides: the cleanup must not run ahead either.
+        const expired = nowSeconds() - 1;
+        const live = nowSeconds() + 20;
+        await env.DB.batch(
+            [
+                ["consents", "repo_key"],
+                ["token_cache", "repo_key"],
+                ["github_cache", "key"],
+            ].map(([table, column]) =>
+                env.DB.prepare(
+                    `UPDATE ${table}
+                     SET expires_at = iif(${column} = 'old/repo', ?, ?)`
+                ).bind(expired, live)
+            )
+        );
         // Expired rows are ignored before the cleanup, too.
         expect(
             await service.getCachedToken("agent", "old/repo", ["contents:read"])

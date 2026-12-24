@@ -131,7 +131,7 @@ describe("granting several scopes", () => {
         await env.DB.prepare(
             `CREATE TRIGGER reject_scope BEFORE INSERT ON consents
              WHEN NEW.scopes = 'issues:write'
-             BEGIN SELECT RAISE(ABORT, 'rejected'); END`
+             BEGIN SELECT RAISE(ABORT, 'some other constraint failed'); END`
         ).run();
 
         const res = await request("/api/consent", {

@@ -61,8 +61,11 @@ export async function runNode(args: string[]): Promise<string> {
         proc.stderr.setEncoding("utf8").on("data", (d: string) => (err += d));
         proc.on("close", (code) => {
             if (code === 0) resolve(out);
-            // With --json, wrangler reports errors on stdout.
-            else reject(new Error(err.trim() || out || `exit code ${code}`));
+            // With --json, wrangler reports errors on stdout, warnings on stderr.
+            else {
+                const output = [err.trim(), out.trim()].filter(Boolean);
+                reject(new Error(output.join("\n") || `exit code ${code}`));
+            }
         });
         proc.on("error", reject);
     });

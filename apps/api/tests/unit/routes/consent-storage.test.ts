@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:workers";
 import { nowSeconds } from "@/db";
 import { router } from "@/route";
+import { addWaiter } from "@/token/wait-notifier";
 import { TokenService } from "@/token/service";
 import { clearDb, makeBaseEnv, seedAgents } from "@tests/helpers";
 
@@ -93,6 +94,23 @@ describe("POST /api/consent", () => {
             );
         }
     );
+
+    it("wakes a waiting agent once the consent is stored", async () => {
+        const seen = vi.fn<(rows: number) => void>();
+        const woken = new Promise<void>((resolve, reject) => {
+            addWaiter(REPO, "agent", () => {
+                storedConsents()
+                    .then((rows) => {
+                        seen(rows.length);
+                        resolve();
+                    })
+                    .catch(reject);
+            });
+        });
+        await grant("existing-only", ["contents:read"]);
+        await woken;
+        expect(seen).toHaveBeenCalledExactlyOnceWith(1);
+    });
 
     it("renews and changes an existing consent", async () => {
         await grant("existing-only", ["contents:read"]);
