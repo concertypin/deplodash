@@ -71,11 +71,12 @@ describe("buildConsentUrl", () => {
         const url = buildConsentUrl("https://deplodash.example", {
             repo: "owner/repo",
             agentId: "agent &id",
+            agentUid: "uid-1",
             scopes: ["contents:write", "workflows:write"],
             repoMode: "create-if-missing",
         });
         expect(url).toBe(
-            "https://deplodash.example/auth/consent?repo=owner%2Frepo&agent_id=agent%20%26id&scopes=contents%3Awrite%2Cworkflows%3Awrite&repo_mode=create-if-missing"
+            "https://deplodash.example/auth/consent?repo=owner%2Frepo&agent_id=agent%20%26id&agent_uid=uid-1&scopes=contents%3Awrite%2Cworkflows%3Awrite&repo_mode=create-if-missing"
         );
         const params = new URL(url).searchParams;
         expect(params.get("agent_id")).toBe("agent &id");
@@ -86,9 +87,11 @@ describe("buildConsentUrl", () => {
         const url = buildConsentUrl("https://deplodash.example//", {
             repo: "owner/repo",
             agentId: "agent",
+            agentUid: undefined,
             scopes: ["contents:read"],
             repoMode: "existing-only",
         });
         expect(new URL(url).pathname).toBe("/auth/consent");
+        expect(new URL(url).searchParams.has("agent_uid")).toBe(false);
     });
 });

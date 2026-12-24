@@ -13,7 +13,7 @@ Built with Hono on Cloudflare Workers.
 - **Token caching** — Installation tokens are cached in D1 to minimize GitHub API calls
 - **OAuth login** — PKCE-based GitHub OAuth for user authentication (consent page only)
 - **Scoped permissions** — `contents:read`, `contents:write`, `workflows:write`, `admin`
-- **Rate limiting** — Per-agent rate limiting via Cloudflare's native ratelimit binding (100 req/60s)
+- **Rate limiting** — Per-agent rate limiting via Cloudflare's native ratelimit binding (10 req/10s)
 - **Consent ownership** — Users see and manage only their own consents; cross-user revocation blocked
 - **Error safety** — GitHub API error details are sanitized before returning to callers
 - **OpenAPI docs** — Auto-generated API documentation at `/docs`

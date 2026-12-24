@@ -28,7 +28,7 @@ repository, deplodash creates it automatically.
 
 ## Threat Model
 
-The threat model is in `.security-scan/worker_threat_model.md` (repository root). Read it before any security review or security-relevant change, and rate findings against its attacker profiles and security properties. It dates from 2026-06, so check routes and storage against the current code. Accepted design decisions are in `SECURITY_NOTE.md`.
+The threat model is in `.claude-security/threat-model.md` (repository root, in Korean). Read it before any security review or security-relevant change, and rate findings against its attacker profiles and security properties. Its line references can drift, so check them against the current code. Accepted design decisions are in `SECURITY_NOTE.md`.
 
 ## Environment Variables
 
@@ -81,7 +81,7 @@ Signing key rotation:
 | Binding              | Description                                     |
 | -------------------- | ----------------------------------------------- |
 | `DB`                 | Cloudflare D1 database (consent, tokens, cache) |
-| `TOKEN_RATE_LIMITER` | Rate Limiting for /api/token (100 req/60s)      |
+| `TOKEN_RATE_LIMITER` | Rate Limiting for /api/token (10 req/10s)       |
 
 ## Database (D1)
 
@@ -147,7 +147,7 @@ Configuration is in `wrangler.jsonc`.
 - **Agent token management** — Users can issue/revoke agent tokens from their dashboard (`HomePage.svelte`). Emergency CLI provisioning remains available via direct `node scripts/agent-token-manager.ts` invocation; the removed `pnpm run token` alias is intentionally not supported.
 - **`api.ts`** — Empty legacy v1 API placeholder. Consider removing if not needed.
 
-Cloudflare `ratelimit` binding added (`TOKEN_RATE_LIMITER`, 100 req/60s per agent_id). 429 on overflow.
+Cloudflare `ratelimit` binding added (`TOKEN_RATE_LIMITER`, 10 req/10s per agent_id). 429 on overflow.
 
 ### M-003 — GitHub API Error Leak
 

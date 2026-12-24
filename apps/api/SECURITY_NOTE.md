@@ -29,7 +29,7 @@ Rationale:
 **Status**: Current design.
 
 When an agent lacks consent, the token endpoint returns a URL containing the
-repository, agent ID, requested scopes, and repository mode. The same URL shape
+repository, agent ID and uid, requested scopes, and repository mode. The same URL shape
 can be opened proactively from the dashboard, so human approval does not depend
 on an in-flight agent request.
 
@@ -38,6 +38,11 @@ validates all submitted fields, expands only supported compound scopes, verifies
 the approver's repository or organization authority, and performs approved
 private repository creation only for `create-if-missing`. A GitHub 422 name
 conflict is treated as success only after repository existence is rechecked.
+
+An `agent_id` can pass to another user, so the endpoint only accepts a link
+whose `agent_uid` is that of the agent currently holding the name (`409`
+otherwise). A link without a uid only fits an agent without one (created before
+uids or through the CLI).
 
 Approved scopes are stored as reusable, expiring D1 consent records. Repeating
 the same direct consent submission is safe and does not consume one-time state.
@@ -80,7 +85,7 @@ GitHub user as the caller.
 **Status**: Resolved.
 
 Cloudflare's native `ratelimit` binding is configured as `TOKEN_RATE_LIMITER`
-(simple: 100 requests per 60 seconds per `agent_id`). The binding is optional
+(simple: 10 requests per 10 seconds per `agent_id`). The binding is optional
 in the `Env` type — if absent the check is skipped (graceful for dev/test).
 When the limit is exceeded the agent receives a 429 response before any
 GitHub API call is made.

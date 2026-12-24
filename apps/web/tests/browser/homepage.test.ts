@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render } from "vitest-browser-svelte";
 import HomePage from "@/lib/HomePage.svelte";
-import { reloadPage } from "@/lib/router.svelte";
+import { navigate, reloadPage } from "@/lib/router.svelte";
 
 // A real reload would tear down the test page; spy on the export instead.
 vi.mock("@/lib/router.svelte", { spy: true });
@@ -267,7 +267,7 @@ describe("HomePage", () => {
             .toBeVisible();
     });
 
-    it("opens the preauthorization modal for an existing agent token", async () => {
+    it("pre-authorizes an existing agent token by its uid", async () => {
         mockFetch.mockImplementation((input: string | URL | Request) => {
             const url =
                 typeof input === "string"
@@ -292,6 +292,7 @@ describe("HomePage", () => {
                         {
                             token: "abc123def456token",
                             agent_id: "agent-alpha",
+                            uid: "AAAAAAAAAAAAAAAAAAAAAA",
                             label: "Agent Alpha",
                             created_at: "2026-07-15T12:00:00Z",
                         },
@@ -311,6 +312,15 @@ describe("HomePage", () => {
                 screen.getByText("Approve an agent before it requests a token.")
             )
             .toBeVisible();
+
+        vi.mocked(navigate).mockImplementationOnce(() => {});
+        await screen.getByPlaceholder("owner/repository").fill("org/repo");
+        await screen
+            .getByRole("button", { name: "Continue to consent" })
+            .click();
+        expect(vi.mocked(navigate)).toHaveBeenCalledExactlyOnceWith(
+            "/auth/consent?repo=org%2Frepo&agent_id=agent-alpha&agent_uid=AAAAAAAAAAAAAAAAAAAAAA&scopes=contents%3Aread&repo_mode=existing-only"
+        );
     });
 
     it("shows agent tokens in the list when present", async () => {

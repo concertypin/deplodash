@@ -132,15 +132,15 @@ export function isOidcOwner(
     );
 }
 
-/** Token of the agent currently registered under `agentId`, if any. */
-export async function findAgentToken(
+/** Token and uid of the agent currently registered under `agentId`, if any. */
+export async function findAgentByName(
     db: D1Database,
     agentId: string
-): Promise<string | null> {
+): Promise<{ token: string; uid: string | null } | null> {
     return await db
-        .prepare("SELECT token FROM agents WHERE agent_id = ?")
+        .prepare("SELECT token, uid FROM agents WHERE agent_id = ?")
         .bind(agentId)
-        .first<string>("token");
+        .first<{ token: string; uid: string | null }>();
 }
 
 /** Find an agent token record by its uid. */

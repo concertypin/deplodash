@@ -44,9 +44,11 @@ async function addOidcConsent(uid: string, agentId: string): Promise<void> {
 }
 
 /** Add agents `from`..`to` owned by USER, each with a repo and OIDC consent. */
+const agentUid = (i: number) => `uid-${i}`.padEnd(22, "x");
+
 async function addAgents(from: number, to: number): Promise<void> {
     for (let i = from; i <= to; i++) {
-        const uid = `uid-${i}`;
+        const uid = agentUid(i);
         await insertAgent(env.DB, {
             token: `token-${i}`,
             agent_id: `agent-${i}`,
@@ -111,6 +113,7 @@ describe("round trips do not grow with the data (no N+1)", () => {
             const res = await request("/api/consent", {
                 repo: "me/other",
                 agent_id: "agent-1",
+                agent_uid: agentUid(1),
                 scopes,
             });
             expect(res.status).toBe(200);

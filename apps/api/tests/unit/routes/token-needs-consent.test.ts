@@ -84,6 +84,7 @@ describe("POST /api/token (authenticated, needs consent)", () => {
         expect([...url.searchParams.keys()]).toEqual([
             "repo",
             "agent_id",
+            "agent_uid",
             "scopes",
             "repo_mode",
         ]);

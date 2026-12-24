@@ -12,6 +12,7 @@
     type ConsentRequest = {
         repo: string;
         agent_id: string;
+        agent_uid?: string;
         scopes: string[];
         repo_mode: RepositoryMode;
     };
@@ -19,12 +20,14 @@
     const params = new URLSearchParams(window.location.search);
     const repoParam = params.get("repo");
     const agentIdParam = params.get("agent_id");
+    const agentUidParam = params.get("agent_uid");
     const scopesParam = params.get("scopes");
     const consentRequest: ConsentRequest | null =
         repoParam && agentIdParam && scopesParam
             ? {
                   repo: repoParam,
                   agent_id: agentIdParam,
+                  ...(agentUidParam ? { agent_uid: agentUidParam } : {}),
                   scopes: scopesParam
                       .split(",")
                       .map((scope) => scope.trim())
@@ -136,6 +139,7 @@
                 body: JSON.stringify({
                     repo: page.request.repo,
                     agent_id: page.request.agent_id,
+                    agent_uid: page.request.agent_uid,
                     repo_mode: page.request.repo_mode,
                     scopes: scopeList.join(","),
                 }),

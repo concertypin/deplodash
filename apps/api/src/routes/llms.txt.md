@@ -56,13 +56,15 @@ If consent is not already recorded, the API returns a direct consent URL:
 ```json
 {
     "status": "needs_consent",
-    "url": "{{BASE}}/auth/consent?repo=owner%2Frepo-name&agent_id=my-agent&scopes=contents%3Awrite&repo_mode=existing-only",
+    "url": "{{BASE}}/auth/consent?repo=owner%2Frepo-name&agent_id=my-agent&agent_uid=<uid>&scopes=contents%3Awrite&repo_mode=existing-only",
     "requested_scopes": ["contents:write"],
     "approved_scopes": ["contents:read"]
 }
 ```
 
-The URL carries the repository, agent ID, requested scopes, and repository mode so a human can approve either an agent-initiated request or a proactive dashboard authorization. The consent page requires an authenticated GitHub session. The server validates the repository authority, approvable scopes, repository mode, and GitHub identity before recording a reusable consent grant in D1.
+The URL carries the repository, agent ID and uid, requested scopes, and repository mode so a human can approve either an agent-initiated request or a proactive dashboard authorization. The consent page requires an authenticated GitHub session. The server validates the repository authority, approvable scopes, repository mode, and GitHub identity before recording a reusable consent grant in D1.
+
+Forward the URL unchanged: `agent_uid` ties it to your current agent token, so after your token is replaced, request a new URL (old ones are rejected with `409`).
 
 The consent grant can be approved again with the same parameters; approval is not a one-time transaction. Consent records expire after 90 days and can be revoked from the dashboard.
 

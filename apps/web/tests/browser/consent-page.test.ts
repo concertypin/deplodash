@@ -18,13 +18,15 @@ function directConsentUrl(
     repo: string,
     agentId: string,
     scopes: string[],
-    repoMode: string
+    repoMode: string,
+    agentUid?: string
 ) {
     const params = new URLSearchParams({
         repo,
         agent_id: agentId,
         scopes: scopes.join(","),
         repo_mode: repoMode,
+        ...(agentUid ? { agent_uid: agentUid } : {}),
     });
     return `/auth/consent?${params.toString()}`;
 }
@@ -94,7 +96,8 @@ describe("ConsentPage — direct consent parameters", () => {
                 "server-repo/other-repo",
                 "agent-2",
                 ["contents:read", "issues:read"],
-                "existing-only"
+                "existing-only",
+                "AAAAAAAAAAAAAAAAAAAAAA"
             )
         );
 
@@ -146,6 +149,7 @@ describe("ConsentPage — direct consent parameters", () => {
             expect(JSON.parse(init.body)).toEqual({
                 repo: "server-repo/other-repo",
                 agent_id: "agent-2",
+                agent_uid: "AAAAAAAAAAAAAAAAAAAAAA",
                 repo_mode: "existing-only",
                 scopes: "contents:read,issues:read",
             });
