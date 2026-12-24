@@ -2,7 +2,7 @@
     import { SvelteMap, SvelteSet } from "svelte/reactivity";
     import { GithubLogoIcon } from "phosphor-svelte";
     import { client } from "@/lib/api";
-    import { reloadPage } from "@/lib/router.svelte";
+    import { navigate, reloadPage } from "@/lib/router.svelte";
     import { describeGcpAudience } from "@/lib/oidc";
     interface ConsentItem {
         repo: string;
@@ -252,8 +252,8 @@
         preauthorizeScopes = "contents:read";
         preauthorizeModal?.showModal();
     }
-    function openConsentPage() {
-        const uid = agentTokens.find(
+    function openConsentPage(tokens: AgentToken[]) {
+        const uid = tokens.find(
             (token) => token.agent_id === preauthorizeAgent
         )?.uid;
         const params = new URLSearchParams({
@@ -263,7 +263,7 @@
             scopes: preauthorizeScopes,
             repo_mode: "existing-only",
         });
-        window.location.href = `/auth/consent?${params.toString()}`;
+        navigate(`/auth/consent?${params.toString()}`);
     }
 
     function openModal() {
@@ -616,7 +616,7 @@
                                 Cancel
                             </button>
                             <button
-                                onclick={openConsentPage}
+                                onclick={() => openConsentPage(agentTokens)}
                                 disabled={!preauthorizeRepo.trim() || !preauthorizeAgent}
                                 class="btn btn-primary"
                             >
