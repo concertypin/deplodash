@@ -40,6 +40,9 @@ app.get(
 app.get(
     "/docs",
     Scalar({
+        // Pinned: this script runs on the dashboard's origin, so whatever a new
+        // release contains could act as the signed-in user.
+        cdn: "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.89.0",
         defaultHttpClient: {
             clientKey: "fetch",
             targetKey: "js",
