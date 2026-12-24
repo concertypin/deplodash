@@ -145,6 +145,7 @@ export const tokenRouter = new Hono<HonoEnv>().post(
             const gh = new GitHubApp(appId, privateKey, c.env.DB);
             const tokenService = new TokenService(c.env.DB);
             const agentId = c.get("agent_id")!;
+            const agentUid = c.get("agent")!.info.uid;
 
             // Rate limiting — per-agent throttle to protect GitHub API quota
             if (
@@ -174,6 +175,7 @@ export const tokenRouter = new Hono<HonoEnv>().post(
                         url: buildConsentUrl(baseUrl, {
                             repo,
                             agentId,
+                            agentUid,
                             scopes,
                             repoMode: repo_mode,
                         }),
@@ -199,6 +201,7 @@ export const tokenRouter = new Hono<HonoEnv>().post(
                 ? buildConsentUrl(baseUrl, {
                       repo,
                       agentId,
+                      agentUid,
                       scopes,
                       repoMode: repo_mode,
                   })
@@ -248,6 +251,7 @@ export const tokenRouter = new Hono<HonoEnv>().post(
                                 url: buildConsentUrl(baseUrl, {
                                     repo,
                                     agentId,
+                                    agentUid,
                                     scopes,
                                     repoMode: "create-if-missing",
                                 }),

@@ -23,7 +23,7 @@ import { notifyWaiters } from "@/token/wait-notifier";
 import { APPROVABLE_SCOPES, expandCompoundScopes } from "@/github/scopes";
 import { isRateLimited } from "@/rate-limit";
 import {
-    findAgentToken,
+    findAgentByName,
     findAgentByUid,
     isOidcOwner,
 } from "@/middleware/agent-auth";
@@ -31,6 +31,10 @@ import { parseAudience } from "@/oidc/audience";
 import { OidcConsentService, oidcWaiterKey } from "@/oidc/consent";
 
 // ─── Schema ──────────────────────────────────────────────────────────────────
+
+const agentUidSchema = z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{22}$/, "Invalid agent uid");
 
 const consentSchema = z.object({
     repo: z
@@ -40,6 +44,8 @@ const consentSchema = z.object({
             "Invalid repository format"
         ),
     agent_id: z.string().min(1),
+    /** Absent only for agents without a uid. */
+    agent_uid: agentUidSchema.optional(),
     scopes: z.union([z.string(), z.array(z.string())]).optional(),
     repo_mode: z
         .enum(["existing-only", "create-if-missing"])
@@ -51,10 +57,6 @@ const revokeSchema = z.object({
     scopes: z.string().min(1),
     agent_id: z.string().min(1).optional(),
 });
-
-const agentUidSchema = z
-    .string()
-    .regex(/^[A-Za-z0-9_-]{22}$/, "Invalid agent uid");
 
 const oidcConsentSchema = z.object({
     agent_uid: agentUidSchema,
@@ -93,6 +95,7 @@ export const consentRouter = new Hono<HonoEnv>()
         const {
             repo,
             agent_id,
+            agent_uid,
             scopes: rawScopes,
             repo_mode,
         } = c.req.valid("json");
@@ -176,9 +179,20 @@ export const consentRouter = new Hono<HonoEnv>()
 
             // Before any side effect: a consent for a free name would go to
             // whoever registers it.
-            const agentToken = await findAgentToken(c.env.DB, agent_id);
-            if (agentToken === null) {
+            const agent = await findAgentByName(c.env.DB, agent_id);
+            if (agent === null) {
                 return c.json({ error: "Agent not found" }, 404);
+            }
+            // The name may have passed to someone else since the link was
+            // made. Links without a uid only fit agents without one: every
+            // agent registered through the dashboard has a uid.
+            if ((agent_uid ?? null) !== agent.uid) {
+                return c.json(
+                    {
+                        error: "This link does not match the current agent. Ask the agent for a new link.",
+                    },
+                    409
+                );
             }
 
             const tokenService = new TokenService(c.env.DB);
@@ -210,7 +224,7 @@ export const consentRouter = new Hono<HonoEnv>()
                 }
             }
             await tokenService.recordScopeConsents(
-                { agentId: agent_id, token: agentToken },
+                { agentId: agent_id, token: agent.token },
                 repo,
                 expandedList,
                 grantedBy,

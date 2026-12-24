@@ -4,7 +4,7 @@ import { z } from "zod";
 import { registerAgentToken, revokeAgentToken } from "@/middleware/agent-auth";
 import { router } from "@/route";
 import { TokenService } from "@/token/service";
-import { clearDb, makeBaseEnv } from "@tests/helpers";
+import { clearDb, insertAgent, makeBaseEnv } from "@tests/helpers";
 
 /**
  * Consents are granted to an agent, but looked up by `agent_id`: a name that
@@ -64,10 +64,27 @@ describe("re-registering a freed agent_id", () => {
         return z.object({ token: z.string() }).parse(await res.json()).token;
     }
 
-    const approve = () =>
+    /** The approval link the agent gets, as the parameters the page posts. */
+    async function requestLink(token: string) {
+        const res = await post(
+            "/api/token",
+            { repo: REPO, scopes: SCOPES },
+            token
+        );
+        const { url } = z.object({ url: z.string() }).parse(await res.json());
+        return Object.fromEntries(new URL(url).searchParams);
+    }
+
+    const currentUid = () =>
+        env.DB.prepare("SELECT uid FROM agents WHERE agent_id = 'a-bot'").first<
+            string | null
+        >("uid");
+
+    const approve = async () =>
         post("/api/consent", {
             repo: REPO,
             agent_id: "a-bot",
+            agent_uid: (await currentUid()) ?? undefined,
             scopes: SCOPES.join(","),
         });
 
@@ -139,6 +156,52 @@ describe("re-registering a freed agent_id", () => {
         await expectNoAccess(await createAgent());
     });
 
+    it("approves the link the agent was given", async () => {
+        const token = await createAgent();
+        const res = await post("/api/consent", await requestLink(token));
+        expect(res.status).toBe(200);
+        expect(
+            await new TokenService(env.DB).checkConsent("a-bot", REPO, SCOPES)
+        ).toBe(true);
+    });
+
+    it.each([
+        ["with the previous uid", (link: object) => link],
+        [
+            "without a uid",
+            (link: object) => ({ ...link, agent_uid: undefined }),
+        ],
+    ])(
+        "rejects an old link %s once the name has a new owner",
+        async (_label, edit) => {
+            const token = await createAgent();
+            const link = {
+                ...(await requestLink(token)),
+                repo_mode: "create-if-missing",
+            };
+            await revokeAgentToken(env.DB, token);
+            currentUser = ATTACKER;
+            const attackerToken = await createAgent();
+
+            currentUser = VICTIM;
+            const res = await post("/api/consent", edit(link));
+            expect(res.status).toBe(409);
+            const methods = vi
+                .mocked(fetch)
+                .mock.calls.map(([, init]) => init?.method ?? "GET");
+            expect(methods).not.toContain("POST");
+            await expectNoAccess(attackerToken);
+        }
+    );
+
+    it("rejects a link with a uid for an agent without one", async () => {
+        const token = await createAgent();
+        const link = await requestLink(token);
+        await revokeAgentToken(env.DB, token);
+        await insertAgent(env.DB, { token: "cli-token", agent_id: "a-bot" });
+        expect((await post("/api/consent", link)).status).toBe(409);
+    });
+
     it("answers 404 when the agent is revoked during the approval", async () => {
         const token = await createAgent();
         // GitHub is asked for the repository after the agent was checked.
@@ -153,6 +216,7 @@ describe("re-registering a freed agent_id", () => {
         const res = await post("/api/consent", {
             repo: REPO,
             agent_id: "a-bot",
+            agent_uid: await currentUid(),
             scopes: SCOPES.join(","),
             repo_mode: "create-if-missing",
         });
@@ -174,6 +238,7 @@ describe("re-registering a freed agent_id", () => {
         const res = await post("/api/consent", {
             repo: REPO,
             agent_id: "a-bot",
+            agent_uid: await currentUid(),
             scopes: SCOPES.join(","),
             repo_mode: "create-if-missing",
         });

@@ -89,6 +89,7 @@
         agent_id: string;
         label: string;
         created_at: string;
+        uid?: string | undefined;
         oidc_subject?: string | undefined;
     }
 
@@ -252,9 +253,13 @@
         preauthorizeModal?.showModal();
     }
     function openConsentPage() {
+        const uid = agentTokens.find(
+            (token) => token.agent_id === preauthorizeAgent
+        )?.uid;
         const params = new URLSearchParams({
             repo: preauthorizeRepo.trim(),
             agent_id: preauthorizeAgent,
+            ...(uid ? { agent_uid: uid } : {}),
             scopes: preauthorizeScopes,
             repo_mode: "existing-only",
         });

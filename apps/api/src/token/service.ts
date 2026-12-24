@@ -158,6 +158,7 @@ export class TokenService {
             scopes: string[];
             baseUrl: string;
             agentId: string;
+            agentUid?: string;
             repoMode?: RepositoryMode;
         },
         getToken: (
@@ -189,6 +190,7 @@ export class TokenService {
                     url: buildConsentUrl(baseUrl, {
                         repo,
                         agentId: params.agentId,
+                        agentUid: params.agentUid,
                         scopes,
                         repoMode: params.repoMode ?? "existing-only",
                     }),

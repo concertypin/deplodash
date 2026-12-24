@@ -104,7 +104,12 @@ export const userRouter = new Hono<HonoEnv>()
             agent_id: t.info.agent_id,
             label: t.info.label,
             created_at: t.info.created_at,
-            ...(t.info.uid ? { oidc_subject: agentSubject(t.info.uid) } : {}),
+            ...(t.info.uid
+                ? {
+                      uid: t.info.uid,
+                      oidc_subject: agentSubject(t.info.uid),
+                  }
+                : {}),
         }));
 
         return c.json({ status: "ok", tokens });

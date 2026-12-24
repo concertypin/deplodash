@@ -38,20 +38,28 @@ export function normalizeRepo(repo: string): string {
 /**
  * Build the consent page URL an agent forwards to the user, asking them to
  * approve `scopes` for `repo` under `agentId`.
+ *
+ * `agentUid` pins the agent: its name may pass to someone else before the
+ * link is approved. Only agents that predate uids (or come from the CLI) have
+ * none.
  */
 export function buildConsentUrl(
     baseUrl: string,
     params: {
         repo: string;
         agentId: string;
+        agentUid: string | undefined;
         scopes: string[];
         repoMode: RepositoryMode;
     }
 ): string {
     const origin = baseUrl.replace(/\/+$/, "");
+    const uid = params.agentUid
+        ? `&agent_uid=${encodeURIComponent(params.agentUid)}`
+        : "";
     return (
         `${origin}/auth/consent?repo=${encodeURIComponent(params.repo)}` +
-        `&agent_id=${encodeURIComponent(params.agentId)}` +
+        `&agent_id=${encodeURIComponent(params.agentId)}${uid}` +
         `&scopes=${encodeURIComponent(params.scopes.join(","))}` +
         `&repo_mode=${encodeURIComponent(params.repoMode)}`
     );
