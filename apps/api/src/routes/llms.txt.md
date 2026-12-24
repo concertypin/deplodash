@@ -36,7 +36,7 @@ Request a token for a specific repository with desired permissions.
 
 The optional `repo_mode` field (`"existing-only"` or `"create-if-missing"`) indicates whether the agent intends to create the repository if it does not exist. Default is `"existing-only"`, which never creates a repository. With `"create-if-missing"`, the consent page offers the option to create a private repository, but only after explicit human approval. Repository existence is not reported before consent.
 
-**Available scopes:** `contents:read`, `contents:write`, `workflows:write`, `issues:read`, `issues:write`, `pulls:read`, `pulls:write`, `actions:read`, `actions:write`, `checks:read`, `checks:write`, `variables:read`, `variables:write`, `metadata:read`, `deployments:read`, `deployments:write`, `environments:read`, `environments:write`, `administration:read`, `administration:write`, `secrets:read`, `secrets:write`, `pages:read`, `pages:write`, `webhooks:read`, `webhooks:write`. Compound presets (`admin`, `contents:write+workflows:write`) are accepted and expanded to their constituent granular scopes.
+**Available scopes:** `contents:read`, `contents:write`, `workflows:write`, `issues:read`, `issues:write`, `pulls:read`, `pulls:write`, `actions:read`, `actions:write`, `checks:read`, `checks:write`, `variables:read`, `variables:write`, `metadata:read`, `deployments:read`, `deployments:write`, `environments:read`, `environments:write`, `administration:read`, `administration:write`, `secrets:read`, `secrets:write`, `pages:read`, `pages:write`, `webhooks:read`, `webhooks:write`. Compound presets (`admin`, `contents:write+workflows:write`) are accepted and expanded to their constituent granular scopes. Any other scope returns `400`.
 
 **Response (ok):**
 
