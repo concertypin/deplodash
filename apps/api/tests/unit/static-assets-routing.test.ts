@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import * as z from "zod";
 import app from "@/index";
+import { SCOPE_TO_GITHUB } from "@/github/scopes";
 import workerConfigText from "@root/apps/api/wrangler.jsonc?raw";
+import headersText from "@root/apps/web/public/_headers?raw";
+import llmsText from "@root/apps/web/public/llms.txt?raw";
 
 const workerConfigSchema = z.object({
     assets: z.looseObject({
@@ -51,7 +54,26 @@ describe("Cloudflare static asset routing", () => {
         "/auth/oidc-consent",
         "/assets/index-123.js",
         "/vite.svg",
+        "/llms.txt",
     ])("serves %s without running the Worker", (path) => {
         expect(runsWorker(path)).toBe(false);
+    });
+});
+
+describe("/llms.txt", () => {
+    it("is served as Markdown", () => {
+        expect(headersText).toContain(
+            "/llms.txt\n  Content-Type: text/markdown; charset=utf-8\n"
+        );
+    });
+
+    it("lists exactly the scopes an agent can request", () => {
+        const line = /^\*\*Available scopes:\*\* (.*?)\. /m.exec(llmsText)?.[1];
+        const listed = [...(line ?? "").matchAll(/`([^`]+)`/g)].map(
+            (m) => m[1]
+        );
+        expect(new Set(listed)).toEqual(
+            new Set(Object.keys(SCOPE_TO_GITHUB).filter((s) => s !== "admin"))
+        );
     });
 });

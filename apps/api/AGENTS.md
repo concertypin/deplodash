@@ -15,7 +15,7 @@ repository, deplodash creates it automatically.
 
 - **Monorepo** (pnpm workspace) with `apps/api` and `apps/web`
 - **`apps/api/src/`** — Backend application (Hono on Cloudflare Workers)
-    - **`routes/`** — Route handlers (token, oidc, consent, auth, oauth, llms, user, well-known)
+    - **`routes/`** — Route handlers (token, oidc, consent, auth, oauth, user, well-known)
     - **`oidc/`** — OIDC issuer: signing key/JWKS, audience validation, identity tokens, OIDC consent
     - **`middleware/`** — Session cookie auth, Bearer token auth for agents
     - Core modules: `crypto.ts`, `github-app.ts`, `github.ts`, `token/service.ts`, `helpers.ts`, `types.ts`, `errors.ts`
@@ -143,7 +143,7 @@ This project uses pnpm.
 This project uses `wrangler` for Cloudflare Workers development and deployment.
 Configuration is in `wrangler.jsonc`.
 
-Only the paths in `assets.run_worker_first` reach the Worker; Cloudflare serves everything else as a static file or the SPA's `index.html`, which does not count towards the daily request limit. Add every new route there (`tests/unit/static-assets-routing.test.ts` checks it). The Worker cannot set headers on those pages: security headers such as CSP would need a `_headers` file in `apps/web/public`.
+Only the paths in `assets.run_worker_first` reach the Worker; Cloudflare serves everything else as a static file or the SPA's `index.html`, which does not count towards the daily request limit. Add every new route there (`tests/unit/static-assets-routing.test.ts` checks it). The Worker cannot set headers on those pages: set them in `apps/web/public/_headers`, as for the Markdown type of `/llms.txt`.
 
 ## Known Issues / TODOs
 

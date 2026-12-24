@@ -23,7 +23,6 @@
             "/logout",
             "/docs",
             "/openapi.json",
-            "/llms.txt",
             "/.well-known",
             "/.well-known/*"
         ]

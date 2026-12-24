@@ -56,7 +56,7 @@ If consent is not already recorded, the API returns a direct consent URL:
 ```json
 {
     "status": "needs_consent",
-    "url": "{{BASE}}/auth/consent?repo=owner%2Frepo-name&agent_id=my-agent&agent_uid=<uid>&scopes=contents%3Awrite&repo_mode=existing-only",
+    "url": "https://.../auth/consent?repo=owner%2Frepo-name&agent_id=my-agent&agent_uid=<uid>&scopes=contents%3Awrite&repo_mode=existing-only",
     "requested_scopes": ["contents:write"],
     "approved_scopes": ["contents:read"]
 }

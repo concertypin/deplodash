@@ -5,7 +5,7 @@
 - 목적: AI 에이전트에게 범위가 제한된 GitHub 설치 토큰을 발급한다 (`README.md:5`). OIDC 발급자로서 외부 워크로드 신원 연동(WIF)용 신원 토큰도 발급한다. 소유자는 특정 클라우드 하나가 아니라 여러 신원 연동 대상에 발급할 것이라고 말한다. 허용하는 대상은 `apps/api/src/oidc/audience.ts`가 정한다.
 - 구성:
   - API: Cloudflare Workers에서 도는 Hono 앱 (`apps/api/src/index.ts:22`, `apps/api/wrangler.jsonc:13`).
-  - 화면: Svelte SPA. Cloudflare가 Worker를 거치지 않고 정적 파일로 제공한다. Worker가 처리하는 경로는 `run_worker_first`에 적혀 있다 (`apps/api/wrangler.jsonc:14-30`).
+  - 화면: Svelte SPA. Cloudflare가 Worker를 거치지 않고 정적 파일로 제공한다. Worker가 처리하는 경로는 `run_worker_first`에 적혀 있다 (`apps/api/wrangler.jsonc:14-29`).
   - 저장소: D1 데이터베이스 하나. 에이전트, 동의, OIDC 동의, 토큰 캐시 테이블이 있다 (`apps/api/migrations/`).
   - 사용자 컴퓨터에서 도는 Git credential helper와 설치 스크립트 (`README.md:142-152`).
   - 운영자용 CLI. wrangler로 D1을 직접 읽고 쓴다 (`apps/api/scripts/agent-token-manager.ts:51-64`).
@@ -112,28 +112,28 @@
   - `/logout`은 쿠키를 지운다 (`apps/api/src/routes/oauth.ts:99-108`). 이때 GitHub 토큰을 폐기하는 호출: `apps/api/src/routes/oauth.ts`에서 찾지 못했다.
   - 쿠키는 `HttpOnly`지만, 같은 출처의 스크립트는 `/api/user/token`과 `/api/user/agent/list`로 GitHub 토큰과 에이전트 토큰을 읽을 수 있다 (`apps/api/src/routes/user.ts:49-61`, `95-118`).
 - **OAuth state:** 암호문으로 검증한다 (`apps/api/src/routes/oauth.ts:41-51`). state를 시작한 브라우저와 묶는 비교나 만료 시각: `apps/api/src/routes/oauth.ts`와 `apps/api/src/routes/auth.ts:56-65`에서 찾지 못했다.
-- **경로 정의:** `apps/api/src/route.ts:32-48`, `apps/api/src/index.ts:22-69`, `apps/api/src/routes/`.
+- **경로 정의:** `apps/api/src/route.ts:30-45`, `apps/api/src/index.ts:22-69`, `apps/api/src/routes/`.
 
 노출을 바꾸는 기본값과 동작:
 
 - `GITHUB_TOKEN`이 설정되면 세션이 없는 요청도 `authGuard`를 통과해 그 토큰의 권한으로 처리된다 (`apps/api/src/middleware.ts:127-131`). 운영에서 이 값을 거부하는 코드: `apps/api/src/middleware.ts`에서 찾지 못했다.
-- 요청 제한은 키마다 10초에 10회다 (`apps/api/wrangler.jsonc:59-68`). Cloudflare 지점마다 따로 세는 근사치다 [Cloudflare Docs: Rate Limiting binding]. 바인딩이 없거나 오류가 나면 제한하지 않는다 (`apps/api/src/rate-limit.ts:11-18`).
+- 요청 제한은 키마다 10초에 10회다 (`apps/api/wrangler.jsonc:58-67`). Cloudflare 지점마다 따로 세는 근사치다 [Cloudflare Docs: Rate Limiting binding]. 바인딩이 없거나 오류가 나면 제한하지 않는다 (`apps/api/src/rate-limit.ts:11-18`).
 - 에이전트 경로의 요청 제한은 토큰 인증 뒤에 적용된다 (`apps/api/src/routes/token.ts:100`, `162-167`). `/api/user/*`와 `GET /api/consent/oidc/agent`의 요청 제한: `apps/api/src/routes/user.ts`와 `apps/api/src/routes/consent.ts:364-377`에서 찾지 못했다.
-- `OIDC_ISSUER`는 설정 파일에 있고, 서명 키까지 있어야 OIDC 기능이 켜진다 (`apps/api/wrangler.jsonc:39`, `apps/api/src/oidc/issuer.ts:85-103`). 배포본에 서명 키가 있는지는 이 출처로 알 수 없다.
+- `OIDC_ISSUER`는 설정 파일에 있고, 서명 키까지 있어야 OIDC 기능이 켜진다 (`apps/api/wrangler.jsonc:38`, `apps/api/src/oidc/issuer.ts:85-103`). 배포본에 서명 키가 있는지는 이 출처로 알 수 없다.
 - OIDC 대상은 허용 목록 방식이다. 일치하는 규칙이 없는 audience는 거절한다 (`apps/api/src/oidc/audience.ts:44-55`).
-- Workers 관측 기능이 켜져 있다 (`apps/api/wrangler.jsonc:32-34`). 동의 철회 때 저장소 이름과 권한을 로그에 남긴다 (`apps/api/src/routes/consent.ts:300-304`). `logger()`는 모든 요청의 경로를 쿼리 문자열까지 남기므로, `/callback`의 `code`와 `state`도 들어간다 (`apps/api/src/index.ts:22`).
+- Workers 관측 기능이 켜져 있다 (`apps/api/wrangler.jsonc:31-33`). 동의 철회 때 저장소 이름과 권한을 로그에 남긴다 (`apps/api/src/routes/consent.ts:300-304`). `logger()`는 모든 요청의 경로를 쿼리 문자열까지 남기므로, `/callback`의 `code`와 `state`도 들어간다 (`apps/api/src/index.ts:22`).
 - `POST /api/consent`의 500 응답은 "GitHub "로 시작하는 오류만 그대로 돌려주고, 나머지는 일반 문구로 바꾼다 (`apps/api/src/routes/consent.ts:235-251`). 그대로 돌려주는 GitHub 클라이언트 오류에는 GitHub 응답 본문이 최대 500자 들어간다 (`apps/api/src/github.ts:63-74`). 이 요청은 승인자 본인의 토큰으로 보낸 것이다.
 - OAuth 실패 메시지는 세션과 같은 키로 암호화해 브라우저에 돌려준다 (`apps/api/src/routes/oauth.ts:91-96`).
-- CSP, `X-Frame-Options`, `frame-ancestors` 설정: `apps/api/src/index.ts`, `apps/api/src/route.ts`, `apps/api/src/middleware.ts`, `apps/api/wrangler.jsonc`에서 찾지 못했다.
+- CSP, `X-Frame-Options`, `frame-ancestors` 설정: `apps/api/src/index.ts`, `apps/api/src/route.ts`, `apps/api/src/middleware.ts`, `apps/api/wrangler.jsonc`, `apps/web/public/_headers`에서 찾지 못했다.
 - 저장소 존재 확인용 설치 토큰은 `administration: write`로, 저장소를 지정하지 않고 요청한다 (`apps/api/src/github/app.ts:209-213`). 에이전트에게 주는 토큰은 저장소 하나로 제한해 요청한다 (`apps/api/src/github/app.ts:197-202`).
 - 저장소 동의는 90일 뒤 만료된다 (`apps/api/src/token/consent-service.ts:15`). OIDC 동의 테이블에는 만료 열이 없다 (`apps/api/migrations/0001_init.sql:40-48`).
 - 저장소 동의를 철회하면 그 동의와 함께, 그 에이전트가 해당 저장소에 대해 가진 캐시 토큰을 모두 지운다 (`apps/api/src/token/consent-service.ts:272-301`). 에이전트가 이미 받아 간 토큰은 GitHub이 정한 만료 시각까지 유효하다. 이미 발급한 설치 토큰을 GitHub에서 폐기하는 호출: `apps/api/src/routes/consent.ts`, `apps/api/src/token/consent-service.ts`, `apps/api/src/github/app.ts`에서 찾지 못했다.
-- D1의 만료된 행은 읽을 때 `expires_at`으로 거른다 (`apps/api/src/token/consent-service.ts:46`, `67`, `246`, `apps/api/src/token/cache.ts:29`). 하루 한 번 cron이 만료된 동의와 토큰 캐시를 지운다 (`apps/api/src/db.ts:17-23`, `apps/api/wrangler.jsonc:56-58`).
+- D1의 만료된 행은 읽을 때 `expires_at`으로 거른다 (`apps/api/src/token/consent-service.ts:46`, `67`, `246`, `apps/api/src/token/cache.ts:29`). 하루 한 번 cron이 만료된 동의와 토큰 캐시를 지운다 (`apps/api/src/db.ts:17-23`, `apps/api/wrangler.jsonc:55-57`).
 - 저장소 승인 권한은 승인할 때만 확인한다 (`apps/api/src/routes/consent.ts:71-91`). 동의는 저장소 이름에 묶이며, 그 뒤 승인자가 권한을 잃거나 저장소 이름의 주인이 바뀌었는지 다시 확인하는 코드: `apps/api/src/routes/token.ts`와 `apps/api/src/token/`에서 찾지 못했다.
 - 토큰 발급과 승인 대기는 지원하지 않는 스코프를 400으로 거절한다 (`apps/api/src/routes/token.ts:53-64`). 목록에서 뺀 스코프의 동의나 캐시된 토큰이 남아 있어도 쓰이지 않는다.
 - 같은 에이전트, 저장소, 권한 조합의 동의는 한 행뿐이다 (`apps/api/migrations/0001_init.sql:35`). 다른 승인자가 다시 승인하면 승인자와 `repo_mode`가 새 값으로 바뀌고 (`apps/api/src/token/consent-service.ts:212-233`), 이전 승인자는 그 동의를 철회할 수 없게 된다 (`apps/api/src/token/consent-service.ts:278-300`).
 - 무료 티어 한도는 Worker 요청이 하루 10만 회, D1 읽기가 하루 500만 행, 쓰기가 하루 10만 행이다. 넘으면 UTC 자정까지 요청이나 쿼리가 실패한다 [Cloudflare Docs: Workers Limits, Workers Pricing, D1 Pricing].
-- `run_worker_first`에 적힌 경로의 요청은 Worker 요청 한도를 쓴다 (`apps/api/wrangler.jsonc:18-29`). 그 밖의 정적 파일 요청은 한도를 쓰지 않는다 [Cloudflare Docs: Static Assets Billing and Limitations]. 코드의 요청 제한은 Worker가 실행된 뒤에 적용되므로 이 한도를 지켜 주지 못한다.
+- `run_worker_first`에 적힌 경로의 요청은 Worker 요청 한도를 쓴다 (`apps/api/wrangler.jsonc:18-28`). 그 밖의 정적 파일 요청은 한도를 쓰지 않는다 [Cloudflare Docs: Static Assets Billing and Limitations]. 코드의 요청 제한은 Worker가 실행된 뒤에 적용되므로 이 한도를 지켜 주지 못한다.
 - 에이전트 경로는 잘못된 Bearer 토큰에도 요청 제한보다 먼저 D1을 조회한다 (`apps/api/src/middleware/agent-auth.ts:188-202`, `apps/api/src/routes/token.ts:100`, `162-167`).
 - 요청 하나가 D1을 여러 번 쓸 수 있다. 승인 대기는 최대 90초 동안 5초마다 다시 읽고 (`apps/api/src/token/long-poll.ts:12-13`), 저장소 승인은 권한마다 한 행을 쓴다 (`apps/api/src/token/consent-service.ts:185`).
 - 사용자당 에이전트 수 제한: `apps/api/src/routes/user.ts`, `apps/api/src/middleware/agent-auth.ts`, `apps/api/migrations/`에서 찾지 못했다.
