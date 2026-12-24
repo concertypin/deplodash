@@ -80,7 +80,7 @@ GitHub user as the caller.
 **Status**: Resolved.
 
 Cloudflare's native `ratelimit` binding is configured as `TOKEN_RATE_LIMITER`
-(simple: 100 requests per 60 seconds per `agent_id`). The binding is optional
+(simple: 10 requests per 10 seconds per `agent_id`). The binding is optional
 in the `Env` type — if absent the check is skipped (graceful for dev/test).
 When the limit is exceeded the agent receives a 429 response before any
 GitHub API call is made.
