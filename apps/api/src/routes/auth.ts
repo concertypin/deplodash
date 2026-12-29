@@ -3,13 +3,31 @@ import type { HonoEnv } from "@/types";
 import { getOrInitKey } from "@/crypto";
 import { randomBytes, pkceChallenge, encryptWith } from "@/crypto";
 import { isSafeRedirect } from "@/helpers";
-import { validator } from "hono-openapi";
+import { describeRoute, validator } from "hono-openapi";
 import * as z from "zod";
+import {
+    PUBLIC,
+    TAGS,
+    badRequest,
+    redirectResponse,
+    textResponse,
+} from "@/openapi";
 // ─── Auth routes (mounted at /auth) ───────────────────────────────────────────
 // Paths are relative to the mount point (/auth/github).
 
 export const authRouter = new Hono<HonoEnv>().get(
     "/github",
+    describeRoute({
+        summary: "Start the GitHub login",
+        description: "For browsers: open this URL, do not call it with fetch.",
+        tags: [TAGS.auth],
+        security: PUBLIC,
+        responses: {
+            302: redirectResponse("To GitHub's authorization page"),
+            400: badRequest("query", { ownError: false }),
+            429: textResponse("Rate limited"),
+        },
+    }),
     validator(
         "query",
         z.object({

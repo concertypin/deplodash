@@ -11,7 +11,7 @@
  */
 
 import { type Context, Hono } from "hono";
-import { validator } from "hono-openapi";
+import { describeRoute, validator } from "hono-openapi";
 import * as z from "zod";
 import type { AgentInfo, GitHubUser, HonoEnv } from "@/types";
 import type { ParsedAudience } from "@/oidc/audience";
@@ -29,6 +29,16 @@ import {
 } from "@/middleware/agent-auth";
 import { parseAudience } from "@/oidc/audience";
 import { OidcConsentService, oidcWaiterKey } from "@/oidc/consent";
+import {
+    SESSION,
+    TAGS,
+    badRequest,
+    errorResponse,
+    jsonResponse,
+    notAuthenticated,
+    okSchema,
+    rateLimited,
+} from "@/openapi";
 
 // ─── Schema ──────────────────────────────────────────────────────────────────
 
@@ -65,6 +75,11 @@ const oidcConsentSchema = z.object({
 
 const oidcAgentQuerySchema = z.object({ agent_uid: agentUidSchema });
 
+const oidcAgentResponseSchema = z.object({
+    agent_id: z.string(),
+    label: z.string(),
+});
+
 // ─── Routes ──────────────────────────────────────────────────────────────────
 // Mounted at /api/consent — relative paths
 
@@ -90,169 +105,229 @@ async function assertApproverCanGrantConsent(
     );
 }
 
+function oidcConsentResponses(success: string) {
+    return {
+        200: jsonResponse(success, okSchema),
+        400: badRequest("json", { ownError: true }),
+        401: notAuthenticated,
+        403: errorResponse("Not the agent's owner, or cross-origin request"),
+        429: rateLimited,
+        500: errorResponse("Internal error"),
+    };
+}
+
 export const consentRouter = new Hono<HonoEnv>()
-    .post("/", authGuard(), validator("json", consentSchema), async (c) => {
-        const {
-            repo,
-            agent_id,
-            agent_uid,
-            scopes: rawScopes,
-            repo_mode,
-        } = c.req.valid("json");
-        const origin = c.req.header("Origin");
-        if (origin && origin !== new URL(c.req.url).origin) {
-            return c.json({ error: "CSRF detected" }, 403);
-        }
-
-        if (
-            await isRateLimited(
-                c.env.TOKEN_RATE_LIMITER,
-                `ip:${c.req.header("CF-Connecting-IP") || "unknown"}`
-            )
-        ) {
-            return c.json({ error: "Rate limited. Try again later." }, 429);
-        }
-
-        try {
-            if (!rawScopes) {
-                return c.json(
-                    {
-                        error: "You must select at least one permission to proceed.",
-                    },
-                    400
-                );
-            }
-            const scopeList = [
-                ...new Set(
-                    Array.isArray(rawScopes)
-                        ? rawScopes.map((scope) => scope.trim()).filter(Boolean)
-                        : rawScopes
-                              .split(",")
-                              .map((scope) => scope.trim())
-                              .filter(Boolean)
+    .post(
+        "/",
+        describeRoute({
+            summary: "Allow an agent to use a repository",
+            description:
+                "Record the user's approval. With `create-if-missing`, also creates the private repository if it does not exist.",
+            tags: [TAGS.consent],
+            security: SESSION,
+            responses: {
+                200: jsonResponse("Consent recorded", okSchema),
+                400: badRequest("json", { ownError: true }),
+                401: notAuthenticated,
+                403: errorResponse(
+                    "Not a repository administrator, or cross-origin request"
                 ),
-            ];
-            if (scopeList.length === 0) {
-                return c.json(
-                    {
-                        error: "You must select at least one permission to proceed.",
-                    },
-                    400
-                );
-            }
-            const expandedList = expandCompoundScopes(scopeList);
-            const unsupportedScopes = expandedList.filter(
-                (scope) => !APPROVABLE_SCOPES.has(scope)
-            );
-            if (unsupportedScopes.length > 0) {
-                return c.json(
-                    {
-                        error: `Cannot approve unsupported scopes: ${unsupportedScopes.join(", ")}`,
-                    },
-                    400
-                );
+                404: errorResponse("Agent not found"),
+                409: errorResponse("The link was made for another agent"),
+                429: rateLimited,
+                500: errorResponse(
+                    "GitHub refused the request, or an internal error"
+                ),
+            },
+        }),
+        authGuard(),
+        validator("json", consentSchema),
+        async (c) => {
+            const {
+                repo,
+                agent_id,
+                agent_uid,
+                scopes: rawScopes,
+                repo_mode,
+            } = c.req.valid("json");
+            const origin = c.req.header("Origin");
+            if (origin && origin !== new URL(c.req.url).origin) {
+                return c.json({ error: "CSRF detected" }, 403);
             }
 
-            const ghClient = c.get("client")!;
-            let grantedBy: string;
+            if (
+                await isRateLimited(
+                    c.env.TOKEN_RATE_LIMITER,
+                    `ip:${c.req.header("CF-Connecting-IP") || "unknown"}`
+                )
+            ) {
+                return c.json({ error: "Rate limited. Try again later." }, 429);
+            }
+
             try {
-                grantedBy = (await ghClient.getUser()).login;
-            } catch {
-                return c.json(
-                    { error: "Failed to verify identity. Please try again." },
-                    401
+                if (!rawScopes) {
+                    return c.json(
+                        {
+                            error: "You must select at least one permission to proceed.",
+                        },
+                        400
+                    );
+                }
+                const scopeList = [
+                    ...new Set(
+                        Array.isArray(rawScopes)
+                            ? rawScopes
+                                  .map((scope) => scope.trim())
+                                  .filter(Boolean)
+                            : rawScopes
+                                  .split(",")
+                                  .map((scope) => scope.trim())
+                                  .filter(Boolean)
+                    ),
+                ];
+                if (scopeList.length === 0) {
+                    return c.json(
+                        {
+                            error: "You must select at least one permission to proceed.",
+                        },
+                        400
+                    );
+                }
+                const expandedList = expandCompoundScopes(scopeList);
+                const unsupportedScopes = expandedList.filter(
+                    (scope) => !APPROVABLE_SCOPES.has(scope)
                 );
-            }
-            try {
-                await assertApproverCanGrantConsent(ghClient, grantedBy, repo);
-            } catch (err: unknown) {
-                return c.json(
-                    {
-                        error:
-                            err instanceof Error
-                                ? err.message
-                                : "Lacks administrative authority for repository",
-                    },
-                    403
-                );
-            }
+                if (unsupportedScopes.length > 0) {
+                    return c.json(
+                        {
+                            error: `Cannot approve unsupported scopes: ${unsupportedScopes.join(", ")}`,
+                        },
+                        400
+                    );
+                }
 
-            // Before any side effect: a consent for a free name would go to
-            // whoever registers it.
-            const agent = await findAgentByName(c.env.DB, agent_id);
-            if (agent === null) {
-                return c.json({ error: "Agent not found" }, 404);
-            }
-            // The name may have passed to someone else since the link was
-            // made. Links without a uid only fit agents without one: every
-            // agent registered through the dashboard has a uid.
-            if ((agent_uid ?? null) !== agent.uid) {
-                return c.json(
-                    {
-                        error: "This link does not match the current agent. Ask the agent for a new link.",
-                    },
-                    409
-                );
-            }
+                const ghClient = c.get("client")!;
+                let grantedBy: string;
+                try {
+                    grantedBy = (await ghClient.getUser()).login;
+                } catch {
+                    return c.json(
+                        {
+                            error: "Failed to verify identity. Please try again.",
+                        },
+                        401
+                    );
+                }
+                try {
+                    await assertApproverCanGrantConsent(
+                        ghClient,
+                        grantedBy,
+                        repo
+                    );
+                } catch (err: unknown) {
+                    return c.json(
+                        {
+                            error:
+                                err instanceof Error
+                                    ? err.message
+                                    : "Lacks administrative authority for repository",
+                        },
+                        403
+                    );
+                }
 
-            const tokenService = new TokenService(c.env.DB);
-            if (repo_mode === "create-if-missing") {
-                const [owner, name] = repo.split("/");
-                if (
-                    owner &&
-                    name &&
-                    !(await ghClient.repoExists(owner, name))
-                ) {
-                    try {
-                        await ghClient.createRepository(
-                            owner,
-                            name,
-                            true,
-                            grantedBy
-                        );
-                    } catch (error: unknown) {
-                        if (
-                            !(
-                                error instanceof Error &&
-                                error.message.startsWith("GitHub 422")
-                            ) ||
-                            !(await ghClient.repoExists(owner, name))
-                        ) {
-                            throw error;
+                // Before any side effect: a consent for a free name would go to
+                // whoever registers it.
+                const agent = await findAgentByName(c.env.DB, agent_id);
+                if (agent === null) {
+                    return c.json({ error: "Agent not found" }, 404);
+                }
+                // The name may have passed to someone else since the link was
+                // made. Links without a uid only fit agents without one: every
+                // agent registered through the dashboard has a uid.
+                if ((agent_uid ?? null) !== agent.uid) {
+                    return c.json(
+                        {
+                            error: "This link does not match the current agent. Ask the agent for a new link.",
+                        },
+                        409
+                    );
+                }
+
+                const tokenService = new TokenService(c.env.DB);
+                if (repo_mode === "create-if-missing") {
+                    const [owner, name] = repo.split("/");
+                    if (
+                        owner &&
+                        name &&
+                        !(await ghClient.repoExists(owner, name))
+                    ) {
+                        try {
+                            await ghClient.createRepository(
+                                owner,
+                                name,
+                                true,
+                                grantedBy
+                            );
+                        } catch (error: unknown) {
+                            if (
+                                !(
+                                    error instanceof Error &&
+                                    error.message.startsWith("GitHub 422")
+                                ) ||
+                                !(await ghClient.repoExists(owner, name))
+                            ) {
+                                throw error;
+                            }
                         }
                     }
                 }
+                await tokenService.recordScopeConsents(
+                    { agentId: agent_id, token: agent.token },
+                    repo,
+                    expandedList,
+                    grantedBy,
+                    repo_mode
+                );
+                notifyWaiters(repo, agent_id);
+                return c.json({ status: "ok" });
+            } catch (err: unknown) {
+                // The agent was revoked after the check above.
+                if (err instanceof AgentGoneError) {
+                    return c.json({ error: "Agent not found" }, 404);
+                }
+                console.error("consent: failed to grant consent", err);
+                return c.json(
+                    {
+                        error:
+                            // GitHub's reason helps the user; others are internal.
+                            err instanceof Error &&
+                            err.message.startsWith("GitHub ")
+                                ? err.message
+                                : "Failed to grant consent",
+                    },
+                    500
+                );
             }
-            await tokenService.recordScopeConsents(
-                { agentId: agent_id, token: agent.token },
-                repo,
-                expandedList,
-                grantedBy,
-                repo_mode
-            );
-            notifyWaiters(repo, agent_id);
-            return c.json({ status: "ok" });
-        } catch (err: unknown) {
-            // The agent was revoked after the check above.
-            if (err instanceof AgentGoneError) {
-                return c.json({ error: "Agent not found" }, 404);
-            }
-            console.error("consent: failed to grant consent", err);
-            return c.json(
-                {
-                    error:
-                        // GitHub's reason helps the user; others are internal.
-                        err instanceof Error &&
-                        err.message.startsWith("GitHub ")
-                            ? err.message
-                            : "Failed to grant consent",
-                },
-                500
-            );
         }
-    })
+    )
     .post(
         "/revoke",
+        describeRoute({
+            summary: "Withdraw a repository approval",
+            tags: [TAGS.consent],
+            security: SESSION,
+            responses: {
+                200: jsonResponse("Consent withdrawn", okSchema),
+                400: badRequest("json", { ownError: false }),
+                401: notAuthenticated,
+                403: errorResponse(
+                    "Another user's consent, or cross-origin request"
+                ),
+                429: rateLimited,
+                500: errorResponse("Internal error"),
+            },
+        }),
         authGuard(),
         validator("json", revokeSchema),
         async (c) => {
@@ -317,6 +392,12 @@ export const consentRouter = new Hono<HonoEnv>()
     )
     .post(
         "/oidc",
+        describeRoute({
+            summary: "Allow an agent to use an OIDC audience",
+            tags: [TAGS.consent],
+            security: SESSION,
+            responses: oidcConsentResponses("Consent recorded"),
+        }),
         authGuard(),
         validator("json", oidcConsentSchema),
         async (c) => {
@@ -344,6 +425,12 @@ export const consentRouter = new Hono<HonoEnv>()
     )
     .post(
         "/oidc/revoke",
+        describeRoute({
+            summary: "Withdraw an OIDC audience approval",
+            tags: [TAGS.consent],
+            security: SESSION,
+            responses: oidcConsentResponses("Consent withdrawn"),
+        }),
         authGuard(),
         validator("json", oidcConsentSchema),
         async (c) => {
@@ -363,6 +450,17 @@ export const consentRouter = new Hono<HonoEnv>()
     )
     .get(
         "/oidc/agent",
+        describeRoute({
+            summary: "Get one of the user's agents by uid",
+            tags: [TAGS.consent],
+            security: SESSION,
+            responses: {
+                200: jsonResponse("The agent", oidcAgentResponseSchema),
+                400: badRequest("query", { ownError: false }),
+                401: notAuthenticated,
+                403: errorResponse("Unknown agent, or not the user's"),
+            },
+        }),
         authGuard(),
         validator("query", oidcAgentQuerySchema),
         async (c) => {

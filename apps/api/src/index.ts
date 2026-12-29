@@ -1,9 +1,10 @@
 import { router } from "@/route";
-import { Scalar } from "@scalar/hono-api-reference";
 import { Hono } from "hono";
 import { logger } from "hono/logger";
 import { openAPIRouteHandler } from "hono-openapi";
 import { purgeExpired } from "@/db";
+import { OPENAPI_PATH, docsPage, docsProtection } from "@/docs";
+import { documentation } from "@/openapi";
 import type { Env, HonoEnv } from "@/types";
 import type { AppType } from "@/route";
 
@@ -19,37 +20,24 @@ const apiPathPattern = /^\/api(?:\/|$)/i;
 // with a 200.
 const wellKnownPathPattern = /^\/\.well-known(?:\/|$)/i;
 
-const app = new Hono<HonoEnv>().use("*", logger()).route("/", router);
+const app = new Hono<HonoEnv>().use("*", logger());
 
 // ── OpenAPI documentation ─────────────────────────────────────────────────
+// Ahead of the router: its session middleware would otherwise also run here,
+// and could refresh the session or set a cookie on a public page.
 
 app.get(
-    "/openapi.json",
+    OPENAPI_PATH,
     openAPIRouteHandler(app, {
-        documentation: {
-            info: {
-                title: "Deplodash API",
-                version: "1.0.0",
-                description:
-                    "Deplodash — GitHub App Token Service. Issue scoped installation tokens for AI agents.",
-            },
-            servers: [],
-        },
+        documentation,
+        // Otherwise /.well-known/jwks.json counts as a static file.
+        excludeStaticFile: false,
+        exclude: [OPENAPI_PATH, "/docs"],
     })
 );
-app.get(
-    "/docs",
-    Scalar({
-        // Pinned: this script runs on the dashboard's origin, so whatever a new
-        // release contains could act as the signed-in user.
-        cdn: "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.89.0",
-        defaultHttpClient: {
-            clientKey: "fetch",
-            targetKey: "js",
-        },
-        url: "/openapi.json",
-    })
-);
+app.get("/docs", docsProtection, docsPage);
+
+app.route("/", router);
 
 app.notFound((c) => {
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
