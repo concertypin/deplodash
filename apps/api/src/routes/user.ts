@@ -5,11 +5,11 @@ import {
     revokeAgentToken,
     verifyAgentToken,
 } from "@/middleware/agent-auth";
-import { OidcConsentService } from "@/oidc/consent";
+import { OidcConsentService, type OidcConsentRecord } from "@/oidc/consent";
 import { agentSubject } from "@/oidc/token";
 import { randomBytes } from "@/crypto";
 import { DuplicateAgentIdError } from "@/errors";
-import { validator } from "hono-openapi";
+import { describeRoute, validator } from "hono-openapi";
 import { z } from "zod";
 
 const createAgentSchema = z.object({
@@ -22,6 +22,77 @@ const createAgentSchema = z.object({
 
 const revokeAgentSchema = z.object({
     token: z.string().min(1, "Token is required"),
+});
+
+// ─── Responses ───────────────────────────────────────────────────────────────
+
+const userTokenSchema = z.object({
+    status: z.literal("ok"),
+    /** The user's GitHub OAuth access token. */
+    token: z.string(),
+});
+
+const profileSchema = z.object({
+    login: z.string(),
+    avatarUrl: z.string(),
+    name: z.string().nullable(),
+});
+
+const consentsSchema = z.object({
+    consents: z.array(
+        z.object({
+            repo: z.string(),
+            /** Comma-separated. */
+            scopes: z.string(),
+            granted_at: z.string(),
+            requested_scopes: z.string().exactOptional(),
+            granted_by: z.string().exactOptional(),
+            agent_id: z.string().exactOptional(),
+            repo_mode: z
+                .enum(["existing-only", "create-if-missing"])
+                .exactOptional(),
+        }) satisfies z.ZodType<ConsentEntry>
+    ),
+});
+
+const oidcConsentsSchema = z.object({
+    consents: z.array(
+        z.object({
+            agent_id: z.string(),
+            agent_uid: z.string(),
+            audience: z.string(),
+            provider: z.literal("gcp"),
+            granted_by: z.string(),
+            granted_at: z.string(),
+        }) satisfies z.ZodType<OidcConsentRecord>
+    ),
+});
+
+const agentListSchema = z.object({
+    status: z.literal("ok"),
+    tokens: z.array(
+        z.object({
+            token: z.string(),
+            agent_id: z.string(),
+            label: z.string(),
+            created_at: z.string(),
+            /** Absent, like `oidc_subject`, for agents that predate OIDC. */
+            uid: z.string().optional(),
+            oidc_subject: z.string().optional(),
+        })
+    ),
+});
+
+const createdAgentSchema = z.object({
+    status: z.literal("ok"),
+    token: z.string(),
+    info: z.object({
+        agent_id: z.string(),
+        label: z.string(),
+        created_at: z.string(),
+        created_by: z.string(),
+        oidc_subject: z.string(),
+    }),
 });
 
 /**
@@ -40,85 +111,175 @@ const revokeAgentSchema = z.object({
  */
 
 import { Hono } from "hono";
-import type { AgentInfo, HonoEnv } from "@/types";
+import type { AgentInfo, ConsentEntry, HonoEnv } from "@/types";
 import { authGuard } from "@/middleware";
 import { TokenService } from "@/token/service";
+import {
+    SESSION,
+    TAGS,
+    badRequest,
+    errorResponse,
+    jsonResponse,
+    notAuthenticated,
+    okSchema,
+    unexpectedError,
+} from "@/openapi";
 
 export const userRouter = new Hono<HonoEnv>()
 
     // GET /api/user/token — returns user's OAuth access token
-    .get("/token", (c) => {
-        const token = c.get("gh_token");
+    .get(
+        "/token",
+        describeRoute({
+            summary: "Get the user's GitHub access token",
+            tags: [TAGS.user],
+            security: SESSION,
+            responses: {
+                200: jsonResponse("The token", userTokenSchema),
+                401: notAuthenticated,
+            },
+        }),
+        (c) => {
+            const token = c.get("gh_token");
 
-        if (!token) {
-            return c.json({ error: "Not authenticated" }, 401);
+            if (!token) {
+                return c.json({ error: "Not authenticated" }, 401);
+            }
+
+            return c.json({
+                status: "ok",
+                token,
+            });
         }
-
-        return c.json({
-            status: "ok",
-            token,
-        });
-    })
+    )
 
     // GET /api/user/me — returns current GitHub user profile
-    .get("/me", authGuard(), async (c) => {
-        const client = c.get("client")!;
-        const user = await client.getUser();
+    .get(
+        "/me",
+        describeRoute({
+            summary: "Get the user's GitHub profile",
+            tags: [TAGS.user],
+            security: SESSION,
+            responses: {
+                200: jsonResponse("The profile", profileSchema),
+                401: notAuthenticated,
+                500: unexpectedError,
+            },
+        }),
+        authGuard(),
+        async (c) => {
+            const client = c.get("client")!;
+            const user = await client.getUser();
 
-        return c.json({
-            login: user.login,
-            avatarUrl: user.avatar_url,
-            name: user.name,
-        });
-    })
+            return c.json({
+                login: user.login,
+                avatarUrl: user.avatar_url,
+                name: user.name,
+            });
+        }
+    )
 
     // GET /api/user/consents — returns user's granted consents
-    .get("/consents", authGuard(), async (c) => {
-        const client = c.get("client")!;
-        const user = await client.getUser();
-        const tokenService = new TokenService(c.env.DB);
-        const consents = await tokenService.listConsents(user.login);
+    .get(
+        "/consents",
+        describeRoute({
+            summary: "List the user's repository approvals",
+            tags: [TAGS.user],
+            security: SESSION,
+            responses: {
+                200: jsonResponse("The approvals", consentsSchema),
+                401: notAuthenticated,
+                500: unexpectedError,
+            },
+        }),
+        authGuard(),
+        async (c) => {
+            const client = c.get("client")!;
+            const user = await client.getUser();
+            const tokenService = new TokenService(c.env.DB);
+            const consents = await tokenService.listConsents(user.login);
 
-        return c.json({ consents });
-    })
+            return c.json({ consents });
+        }
+    )
 
     // GET /api/user/oidc-consents — OIDC audiences approved for the user's agents
-    .get("/oidc-consents", authGuard(), async (c) => {
-        const client = c.get("client")!;
-        const user = await client.getUser();
-        const consents = await new OidcConsentService(c.env.DB).listForOwner(
-            user
-        );
-        return c.json({ consents });
-    })
+    .get(
+        "/oidc-consents",
+        describeRoute({
+            summary: "List the OIDC audiences approved for the user's agents",
+            tags: [TAGS.user],
+            security: SESSION,
+            responses: {
+                200: jsonResponse("The approvals", oidcConsentsSchema),
+                401: notAuthenticated,
+                500: unexpectedError,
+            },
+        }),
+        authGuard(),
+        async (c) => {
+            const client = c.get("client")!;
+            const user = await client.getUser();
+            const consents = await new OidcConsentService(
+                c.env.DB
+            ).listForOwner(user);
+            return c.json({ consents });
+        }
+    )
 
     // Agent token management routes
-    .get("/agent/list", authGuard(), async (c) => {
-        const client = c.get("client")!;
-        const user = await client.getUser();
+    .get(
+        "/agent/list",
+        describeRoute({
+            summary: "List the user's agents and their tokens",
+            tags: [TAGS.user],
+            security: SESSION,
+            responses: {
+                200: jsonResponse("The agents", agentListSchema),
+                401: notAuthenticated,
+                500: unexpectedError,
+            },
+        }),
+        authGuard(),
+        async (c) => {
+            const client = c.get("client")!;
+            const user = await client.getUser();
 
-        const userTokens = await listAgentTokens(c.env.DB, user);
+            const userTokens = await listAgentTokens(c.env.DB, user);
 
-        // Agents created before OIDC support have no uid and never get one
-        // at runtime (see isOidcOwner), so they have no OIDC subject.
-        const tokens = userTokens.map((t) => ({
-            token: t.token,
-            agent_id: t.info.agent_id,
-            label: t.info.label,
-            created_at: t.info.created_at,
-            ...(t.info.uid
-                ? {
-                      uid: t.info.uid,
-                      oidc_subject: agentSubject(t.info.uid),
-                  }
-                : {}),
-        }));
+            // Agents created before OIDC support have no uid and never get one
+            // at runtime (see isOidcOwner), so they have no OIDC subject.
+            const tokens = userTokens.map((t) => ({
+                token: t.token,
+                agent_id: t.info.agent_id,
+                label: t.info.label,
+                created_at: t.info.created_at,
+                ...(t.info.uid
+                    ? {
+                          uid: t.info.uid,
+                          oidc_subject: agentSubject(t.info.uid),
+                      }
+                    : {}),
+            }));
 
-        return c.json({ status: "ok", tokens });
-    })
+            return c.json({ status: "ok", tokens });
+        }
+    )
 
     .post(
         "/agent/create",
+        describeRoute({
+            summary: "Create an agent token",
+            tags: [TAGS.user],
+            security: SESSION,
+            responses: {
+                200: jsonResponse("Agent created", createdAgentSchema),
+                401: notAuthenticated,
+                400: badRequest("json", { ownError: false }),
+                409: errorResponse("The agent ID is taken"),
+                500: unexpectedError,
+            },
+        }),
         authGuard(),
         validator("json", createAgentSchema),
         async (c) => {
@@ -160,6 +321,18 @@ export const userRouter = new Hono<HonoEnv>()
 
     .post(
         "/agent/revoke",
+        describeRoute({
+            summary: "Revoke an agent token",
+            tags: [TAGS.user],
+            security: SESSION,
+            responses: {
+                200: jsonResponse("Agent revoked", okSchema),
+                401: notAuthenticated,
+                400: badRequest("json", { ownError: false }),
+                403: errorResponse("Unknown token, or not the user's"),
+                500: unexpectedError,
+            },
+        }),
         authGuard(),
         validator("json", revokeAgentSchema),
         async (c) => {

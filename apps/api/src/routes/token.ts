@@ -11,7 +11,7 @@
  */
 
 import { Hono } from "hono";
-import { validator, describeRoute, resolver } from "hono-openapi";
+import { validator, describeRoute } from "hono-openapi";
 import * as z from "zod";
 import type { HonoEnv } from "@/types";
 import { agentAuthMiddleware } from "@/middleware/agent-auth";
@@ -23,6 +23,17 @@ import { APPROVABLE_SCOPES, expandCompoundScopes } from "@/github/scopes";
 import { buildConsentUrl } from "@/helpers";
 import { isRateLimited } from "@/rate-limit";
 import { waitForApproval } from "@/token/long-poll";
+import {
+    AGENT_TOKEN,
+    TAGS,
+    badRequest,
+    bodyTooLarge,
+    errorResponse,
+    invalidAgentToken,
+    jsonResponse,
+    rateLimited,
+    unexpectedError,
+} from "@/openapi";
 
 // ─── Schemas ─────────────────────────────────────────────────────────────────
 
@@ -67,20 +78,20 @@ const tokenResponseSchema = z.object({
     status: z.literal("ok"),
     token: z.string(),
     expires_at: z.string(),
-    effective_scopes: z.array(z.string()).optional(),
+    /** The approved part of the requested scopes. */
+    effective_scopes: z.array(z.string()),
+    /** Where to approve the missing scopes. Absent when all are approved. */
     consent_url: z.string().optional(),
 });
 
 const needsConsentResponseSchema = z.object({
     status: z.literal("needs_consent"),
     url: z.string(),
-    requested_scopes: z.array(z.string()).optional(),
+    requested_scopes: z.array(z.string()),
+    /** Absent when no scope is approved yet. */
     approved_scopes: z.array(z.string()).optional(),
 });
 
-const errorResponseSchema = z.object({
-    error: z.string(),
-});
 const KNOWN_SAFE_ERRORS: RegExp[] = [
     /^GitHub App is not installed/i,
     /^Failed to check (org|user) installation/i,
@@ -99,42 +110,27 @@ export const tokenRouter = new Hono<HonoEnv>().post(
     bodyLimit({ maxSize: 50 * 1024 }),
     agentAuthMiddleware(),
     describeRoute({
+        summary: "Request a repository token",
         description:
             "Request a scoped GitHub Installation Token for a repository",
+        tags: [TAGS.agent],
+        security: AGENT_TOKEN,
         responses: {
-            200: {
-                description: "Token issued",
-                content: {
-                    "application/json": {
-                        schema: resolver(tokenResponseSchema),
-                    },
-                },
-            },
-            202: {
-                description:
-                    "Consent required — user must approve via the returned URL",
-                content: {
-                    "application/json": {
-                        schema: resolver(needsConsentResponseSchema),
-                    },
-                },
-            },
-            400: {
-                description: "Bad request",
-                content: {
-                    "application/json": {
-                        schema: resolver(errorResponseSchema),
-                    },
-                },
-            },
-            401: {
-                description: "Invalid or missing agent token",
-                content: {
-                    "application/json": {
-                        schema: resolver(errorResponseSchema),
-                    },
-                },
-            },
+            200: jsonResponse(
+                "Token issued, possibly for fewer scopes than requested",
+                tokenResponseSchema
+            ),
+            202: jsonResponse(
+                "Consent required — user must approve via the returned URL",
+                needsConsentResponseSchema
+            ),
+            400: badRequest("json", { ownError: false }),
+            401: invalidAgentToken,
+            413: bodyTooLarge,
+            429: rateLimited,
+            500: errorResponse(
+                "GitHub refused the request, or an internal error"
+            ),
         },
     }),
     validator("json", requestTokenSchema),
@@ -317,37 +313,22 @@ tokenRouter.on(
     bodyLimit({ maxSize: 50 * 1024 }),
     agentAuthMiddleware(),
     describeRoute({
+        summary: "Wait for a repository approval",
         description:
-            "Wait for a user to approve a token request (Long Polling)",
+            "Wait up to 90 seconds for a user to approve a token request (long polling). Takes the same body as POST /api/token.",
+        tags: [TAGS.agent],
+        security: AGENT_TOKEN,
         responses: {
-            204: {
-                description: "Consent granted",
-            },
-            403: {
-                description:
-                    "Timeout (Consent not granted within the wait period)",
-                content: {
-                    "application/json": {
-                        schema: resolver(errorResponseSchema),
-                    },
-                },
-            },
-            400: {
-                description: "Bad request",
-                content: {
-                    "application/json": {
-                        schema: resolver(errorResponseSchema),
-                    },
-                },
-            },
-            401: {
-                description: "Invalid or missing agent token",
-                content: {
-                    "application/json": {
-                        schema: resolver(errorResponseSchema),
-                    },
-                },
-            },
+            204: { description: "Consent granted for at least one scope" },
+            400: badRequest("json", { ownError: false }),
+            401: invalidAgentToken,
+            403: errorResponse(
+                "Timeout (consent not granted within the wait period)"
+            ),
+            413: bodyTooLarge,
+            429: rateLimited,
+            499: { description: "Client disconnected" },
+            500: unexpectedError,
         },
     }),
     validator("json", requestTokenSchema),

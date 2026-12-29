@@ -13,7 +13,7 @@
  */
 
 import { type Context, Hono } from "hono";
-import { describeRoute, resolver, validator } from "hono-openapi";
+import { describeRoute, validator } from "hono-openapi";
 import { bodyLimit } from "hono/body-limit";
 import * as z from "zod";
 import type { AgentInfo, HonoEnv } from "@/types";
@@ -26,6 +26,17 @@ import { OidcConsentService, oidcWaiterKey } from "@/oidc/consent";
 import { ID_TOKEN_TYPE, agentSubject, mintIdToken } from "@/oidc/token";
 import { addWaiter } from "@/token/wait-notifier";
 import { waitForApproval } from "@/token/long-poll";
+import {
+    AGENT_TOKEN,
+    TAGS,
+    badRequest,
+    bodyTooLarge,
+    errorResponse,
+    invalidAgentToken,
+    jsonResponse,
+    rateLimited,
+    unexpectedError,
+} from "@/openapi";
 
 // ─── Schemas ─────────────────────────────────────────────────────────────────
 
@@ -35,9 +46,11 @@ const requestSchema = z.object({
 
 const tokenResponseSchema = z.object({
     status: z.literal("ok"),
+    /** The signed JWT. */
     id_token: z.string(),
     token_type: z.literal(ID_TOKEN_TYPE),
     expires_at: z.string(),
+    /** The token's `sub`: `agent:<uid>`. */
     subject: z.string(),
 });
 
@@ -47,11 +60,9 @@ const needsConsentResponseSchema = z.object({
     subject: z.string(),
 });
 
-const errorResponseSchema = z.object({ error: z.string() });
-
-const errorContent = {
-    "application/json": { schema: resolver(errorResponseSchema) },
-};
+const legacyAgent = errorResponse(
+    "Agent token predates OIDC support; issue a new one"
+);
 
 const LEGACY_AGENT =
     "This agent token predates OIDC support. Issue a new agent token from the dashboard to use OIDC.";
@@ -103,41 +114,24 @@ export const oidcRouter = new Hono<HonoEnv>()
         bodyLimit({ maxSize: 8 * 1024 }),
         agentAuthMiddleware(),
         describeRoute({
+            summary: "Request an identity token",
             description:
                 "Mint a short-lived OIDC identity token for Workload Identity Federation",
+            tags: [TAGS.oidc],
+            security: AGENT_TOKEN,
             responses: {
-                200: {
-                    description: "Identity token issued",
-                    content: {
-                        "application/json": {
-                            schema: resolver(tokenResponseSchema),
-                        },
-                    },
-                },
-                202: {
-                    description:
-                        "Consent required — the agent's owner must approve the audience via the returned URL",
-                    content: {
-                        "application/json": {
-                            schema: resolver(needsConsentResponseSchema),
-                        },
-                    },
-                },
-                400: { description: "Bad request", content: errorContent },
-                401: {
-                    description: "Invalid or missing agent token",
-                    content: errorContent,
-                },
-                409: {
-                    description:
-                        "Agent token predates OIDC support; issue a new one",
-                    content: errorContent,
-                },
-                429: { description: "Rate limited", content: errorContent },
-                503: {
-                    description: "OIDC issuer not configured",
-                    content: errorContent,
-                },
+                200: jsonResponse("Identity token issued", tokenResponseSchema),
+                202: jsonResponse(
+                    "Consent required — the agent's owner must approve the audience via the returned URL",
+                    needsConsentResponseSchema
+                ),
+                400: badRequest("json", { ownError: true }),
+                401: invalidAgentToken,
+                409: legacyAgent,
+                413: bodyTooLarge,
+                429: rateLimited,
+                500: errorResponse("Internal error"),
+                503: errorResponse("OIDC issuer not configured"),
             },
         }),
         validator("json", requestSchema),
@@ -207,27 +201,23 @@ export const oidcRouter = new Hono<HonoEnv>()
         bodyLimit({ maxSize: 8 * 1024 }),
         agentAuthMiddleware(),
         describeRoute({
+            summary: "Wait for an audience approval",
             description:
-                "Wait for the agent's owner to approve an OIDC audience (Long Polling)",
+                "Wait up to 90 seconds for the agent's owner to approve an OIDC audience (long polling). Takes the same body as POST /api/oidc/token.",
+            tags: [TAGS.oidc],
+            security: AGENT_TOKEN,
             responses: {
                 204: { description: "Consent granted" },
-                400: { description: "Bad request", content: errorContent },
-                401: {
-                    description: "Invalid or missing agent token",
-                    content: errorContent,
-                },
-                403: {
-                    description:
-                        "Timeout (Consent not granted within the wait period)",
-                    content: errorContent,
-                },
-                409: {
-                    description:
-                        "Agent token predates OIDC support; issue a new one",
-                    content: errorContent,
-                },
-                429: { description: "Rate limited", content: errorContent },
+                400: badRequest("json", { ownError: true }),
+                401: invalidAgentToken,
+                403: errorResponse(
+                    "Timeout (consent not granted within the wait period)"
+                ),
+                409: legacyAgent,
+                413: bodyTooLarge,
+                429: rateLimited,
                 499: { description: "Client disconnected" },
+                500: unexpectedError,
             },
         }),
         validator("json", requestSchema),

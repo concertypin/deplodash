@@ -18,6 +18,7 @@ repository, deplodash creates it automatically.
     - **`routes/`** — Route handlers (token, oidc, consent, auth, oauth, user, well-known)
     - **`oidc/`** — OIDC issuer: signing key/JWKS, audience validation, identity tokens, OIDC consent
     - **`middleware/`** — Session cookie auth, Bearer token auth for agents
+    - **`openapi.ts`** — Shared responses, tags and security schemes for `/openapi.json`; `/docs` redirects to `docs/index.html` on GitHub Pages
     - Core modules: `crypto.ts`, `github-app.ts`, `github.ts`, `token/service.ts`, `helpers.ts`, `types.ts`, `errors.ts`
 - **`apps/web/src/`** — Frontend application (Svelte 5 SPA with Hono RPC)
     - **`lib/api.ts`** — Hono RPC client with full type inference from backend
@@ -93,6 +94,10 @@ Schema: `migrations/`. Shared helpers: `src/db.ts`. Add a new numbered migration
 - No query per row: list with one statement (JOIN) and write several rows with one `batch()`, which is also atomic. `tests/unit/routes/query-count.test.ts` pins the round trips; add new list or bulk endpoints there.
 - `agents.agent_id` is unique. `consents`, `oidc_consents` and `token_cache` rows reference an agent and are deleted with it (foreign key cascade), so a freed `agent_id` carries no access. Keep that for any new per-agent table; `tests/unit/security/agent-id-reuse.test.ts` guards it.
 - `wrangler.jsonc` is parsed with `JSON.parse` by `scripts/configure-worker-assets.mjs`, so it must not contain comments.
+
+## API Documentation
+
+Every route has a `describeRoute` with `summary`, one tag, `security` (`PUBLIC` if none) and every status it can send, including those from its middleware (`src/openapi.ts` has the shared ones). `tests/unit/openapi.test.ts` fails for an undocumented route; add the new failure responses to its tables.
 
 ## Development Commands
 
