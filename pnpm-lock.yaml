@@ -26,9 +26,6 @@ importers:
       '@hono/standard-validator':
         specifier: ^0.4.3
         version: 0.4.3(@standard-schema/spec@1.1.0)(hono@5.0.6)
-      '@scalar/hono-api-reference':
-        specifier: ^0.12.34
-        version: 0.12.34(hono@5.0.6)
       hono:
         specifier: ^5.0.6
         version: 5.0.6
@@ -970,32 +967,6 @@ packages:
   '@rolldown/pluginutils@1.0.1':
     resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
 
-  '@scalar/client-side-rendering@0.4.33':
-    resolution: {integrity: sha512-gR4EE9ZADIwxH8K+UwBpwHwvoYU6TqzDiZkBr0Ombzt2aCDDGVopNK6dnR0oOZ8EDR5pomd91ePmbpFTdxy/qQ==}
-    engines: {node: '>=22'}
-
-  '@scalar/helpers@0.21.5':
-    resolution: {integrity: sha512-cg2fDVn1+77nh1U7O7u1bhkMEptJVy9zO4dMiZkes6omK+5vZQqHnGEhpqNdw/yq3qiz1YUhenKI03WciEy35g==}
-    engines: {node: '>=22'}
-
-  '@scalar/hono-api-reference@0.12.34':
-    resolution: {integrity: sha512-xb7PUdh0rxoEGRNoA7ymd2OxNzRoTIiBOBxa/nvzeyjgatXki1OqJxoj1of/Q/E+ZyX77pAvAeEwPUpTK0N9WA==}
-    engines: {node: '>=22'}
-    peerDependencies:
-      hono: ^4.12.5 || ^5.0.0
-
-  '@scalar/schemas@0.25.0':
-    resolution: {integrity: sha512-JszcFZLq1K5S5TogXQOWl5JZVwJCCuIv1nADZ4/9ovoR+UVLW0JqgUaNJ4qtHiYvW9U+uXRyYFVlh3xMkMpq5w==}
-    engines: {node: '>=22'}
-
-  '@scalar/types@0.37.0':
-    resolution: {integrity: sha512-rZXKK++qjr9Lu2/LSosY816lCghKKWv6OP5wGPYQRaLf1b3uStu8C1H6bw6BbXbn7ED7XIhK4ah7IM/qKscJDg==}
-    engines: {node: '>=22'}
-
-  '@scalar/validation@0.6.11':
-    resolution: {integrity: sha512-v2o8UbLkD6lg72IQU5K92vv0Jm/lfrx+qm2Vs34bMUETJysqMxWPvh76I93NRJOrw1jJYkPrUkIFiTyyLIP0BA==}
-    engines: {node: '>=20'}
-
   '@sindresorhus/is@7.2.0':
     resolution: {integrity: sha512-P1Cz1dWaFfR4IR+U13mqqiGsLFf1KbayybWwdd2vfctdV6hDpUkgCY0nKOLLTMSoRd/jJNjtbqzf13K8DCCXQw==}
     engines: {node: '>=18'}
@@ -1911,11 +1882,6 @@ packages:
     engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
     hasBin: true
 
-  nanoid@6.0.2:
-    resolution: {integrity: sha512-hIvVOb9Qr1p/9CNNLOe0OlWvgx/ziTsVwKN/GDSsuArN2K0wDiafP3s0SWmsm7o2BdnyS8Z9Z64NFBUbn6ziBg==}
-    engines: {node: ^22 || ^24 || >=26}
-    hasBin: true
-
   natural-compare@1.4.0:
     resolution: {integrity: sha512-OWND8ei3VtNC9h7V60qff3SVobHr996CTwgxubgyQYEpg290h9J0buyECNNJexkFm5sOajh5G116RYA1c8ZMSw==}
 
@@ -2150,10 +2116,6 @@ packages:
     resolution: {integrity: sha512-P03YJmUy2JoOxYHb4Ka3oFat1hq2ko2it1MOItSjsJ4B6WgZPLc3+RyyU+57OGWhs3Ieq74EJpZtSnNXdAGgDw==}
     engines: {node: '>=18'}
 
-  tagged-tag@1.0.0:
-    resolution: {integrity: sha512-yEFYrVhod+hdNyx7g5Bnkkb0G6si8HJurOoOEgC8B/O0uXLHlaey/65KRv6cuWBNhBgHKAROVpc7QyYqE5gFng==}
-    engines: {node: '>=20'}
-
   tailwindcss@4.3.2:
     resolution: {integrity: sha512-WtctNNSH8A9jlMIqxzuYumOHU5uGZyRv0Q5svQl+oEPy5w84YpBxdb7MdqyiSPQge5jTJ6zFQLq0PFygdccSBA==}
 
@@ -2196,10 +2158,6 @@ packages:
   type-check@0.4.0:
     resolution: {integrity: sha512-XleUoc9uwGXqjWwXaUTZAmzMcFZ5858QA2vvx1Ur5xIcixXIP+8LnFDgRplU30us6teqdlskFfu+ae4K79Ooew==}
     engines: {node: '>= 0.8.0'}
-
-  type-fest@5.10.0:
-    resolution: {integrity: sha512-NoSdpq/WEiAg5sjmBkmV/hfxv6HJH4NqPNrqjtSO5CwRmpsDfaf4begxW34KdJykH/l1yHtwBWQkCRdoXO8mPA==}
-    engines: {node: '>=20'}
 
   typescript-eslint@8.64.0:
     resolution: {integrity: sha512-0qg+pDNMnqYzqH9AnNK+39tejHvsShUOUUoRUgtnTGE7QuMZhiFDnozq8nHJVq+Wae6NMLKNWLg5WmkcC/ndyQ==}
@@ -3017,35 +2975,6 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.0.1': {}
-
-  '@scalar/client-side-rendering@0.4.33':
-    dependencies:
-      '@scalar/helpers': 0.21.5
-      '@scalar/schemas': 0.25.0
-      '@scalar/types': 0.37.0
-      '@scalar/validation': 0.6.11
-
-  '@scalar/helpers@0.21.5': {}
-
-  '@scalar/hono-api-reference@0.12.34(hono@5.0.6)':
-    dependencies:
-      '@scalar/client-side-rendering': 0.4.33
-      hono: 5.0.6
-
-  '@scalar/schemas@0.25.0':
-    dependencies:
-      '@scalar/helpers': 0.21.5
-      '@scalar/types': 0.37.0
-      '@scalar/validation': 0.6.11
-
-  '@scalar/types@0.37.0':
-    dependencies:
-      '@scalar/helpers': 0.21.5
-      nanoid: 6.0.2
-      type-fest: 5.10.0
-      zod: 4.6.7
-
-  '@scalar/validation@0.6.11': {}
 
   '@sindresorhus/is@7.2.0': {}
 
@@ -3921,8 +3850,6 @@ snapshots:
 
   nanoid@3.3.16: {}
 
-  nanoid@6.0.2: {}
-
   natural-compare@1.4.0: {}
 
   node-releases@2.0.51: {}
@@ -4196,8 +4123,6 @@ snapshots:
     transitivePeerDependencies:
       - '@typescript-eslint/types'
 
-  tagged-tag@1.0.0: {}
-
   tailwindcss@4.3.2: {}
 
   tapable@2.3.3: {}
@@ -4226,10 +4151,6 @@ snapshots:
   type-check@0.4.0:
     dependencies:
       prelude-ls: 1.2.1
-
-  type-fest@5.10.0:
-    dependencies:
-      tagged-tag: 1.0.0
 
   typescript-eslint@8.64.0(eslint@10.7.0(jiti@2.7.0))(typescript@6.0.3):
     dependencies:

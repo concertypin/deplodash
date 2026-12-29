@@ -4,7 +4,7 @@
 
 - 목적: AI 에이전트에게 범위가 제한된 GitHub 설치 토큰을 발급한다 (`README.md:5`). OIDC 발급자로서 외부 워크로드 신원 연동(WIF)용 신원 토큰도 발급한다. 소유자는 특정 클라우드 하나가 아니라 여러 신원 연동 대상에 발급할 것이라고 말한다. 허용하는 대상은 `apps/api/src/oidc/audience.ts`가 정한다.
 - 구성:
-  - API: Cloudflare Workers에서 도는 Hono 앱 (`apps/api/src/index.ts:23`, `apps/api/wrangler.jsonc:13`).
+  - API: Cloudflare Workers에서 도는 Hono 앱 (`apps/api/src/index.ts:30`, `apps/api/wrangler.jsonc:13`).
   - 화면: Svelte SPA. Cloudflare가 Worker를 거치지 않고 정적 파일로 제공한다. Worker가 처리하는 경로는 `run_worker_first`에 적혀 있다 (`apps/api/wrangler.jsonc:14-29`).
   - 저장소: D1 데이터베이스 하나. 에이전트, 동의, OIDC 동의, 토큰 캐시 테이블이 있다 (`apps/api/migrations/`).
   - 사용자 컴퓨터에서 도는 Git credential helper와 설치 스크립트 (`README.md:142-152`).
@@ -28,7 +28,7 @@
   - **A3는 스스로 A2가 될 수 있다.** 대시보드에서 비어 있는 아무 `agent_id`로나 에이전트 토큰을 만들 수 있다 (`apps/api/src/routes/user.ts:269-320`). 다른 사용자의 에이전트와 비슷한 이름이나, 다른 사용자가 지워서 비게 된 이름도 고를 수 있다.
 - **A4. 로그인한 사용자를 속이는 웹 공격자.** 악성 페이지로 요청을 보내게 하거나(CSRF), 조작한 동의 링크를 승인하게 하거나, 자기 계정으로 로그인시키려 한다.
 - **A5. 네트워크 관찰자.** 운영 도메인은 HTTPS를 쓰고, 세션 쿠키에는 `Secure`가 붙는다 (`apps/api/src/routes/oauth.ts:112-118`). 로컬 개발은 HTTP를 쓴다 (`apps/api/.dev.vars.example:10`).
-- **A6. 공급망 공격자.** main, `concertypin/action@master`, npm 의존성을 바꿀 수 있는 자다. main에 들어간 변경은 자동으로 운영에 배포된다. 소유자는 main 관리자와 CI 액션을 신뢰한다고 말한다. `/docs`는 jsDelivr에서 받은 스크립트를 대시보드와 같은 출처에서 실행한다. 버전과 내용 해시(SRI)가 고정돼 있어 CDN이 바꾼 파일은 실행되지 않고, CSP가 스펙 이외의 연결과 다른 스크립트를 막는다 (`apps/api/src/docs.ts`). 고정한 파일 자체가 악성이면 새 창을 여는 식으로 우회할 수 있다. 설치 스크립트는 main에서 파일을 받아 실행한다 (`apps/api/scripts/install-credential-helper.sh:4-9`). 소유자는 이 저장소에 푸시할 수 있는 공격자라면 이미 침해된 상태이므로 설치 파일의 체크섬 검증은 큰 의미가 없다고 말한다.
+- **A6. 공급망 공격자.** main, `concertypin/action@master`, npm 의존성을 바꿀 수 있는 자다. main에 들어간 변경은 자동으로 운영에 배포된다. 소유자는 main 관리자와 CI 액션을 신뢰한다고 말한다. API 문서 화면은 jsDelivr 스크립트를 실행하지만 대시보드와 다른 출처(GitHub Pages)에 있고, `/docs`는 그곳으로 리다이렉트만 한다 (`docs/index.html`). 설치 스크립트는 main에서 파일을 받아 실행한다 (`apps/api/scripts/install-credential-helper.sh:4-9`). 소유자는 이 저장소에 푸시할 수 있는 공격자라면 이미 침해된 상태이므로 설치 파일의 체크섬 검증은 큰 의미가 없다고 말한다.
 
 정확한 경로 목록은 `apps/api/src/route.ts`와 `apps/api/src/routes/`를 본다.
 
@@ -112,7 +112,7 @@
   - `/logout`은 쿠키를 지운다 (`apps/api/src/routes/oauth.ts:133-155`). 이때 GitHub 토큰을 폐기하는 호출: `apps/api/src/routes/oauth.ts`에서 찾지 못했다.
   - 쿠키는 `HttpOnly`지만, 같은 출처의 스크립트는 `/api/user/token`과 `/api/user/agent/list`로 GitHub 토큰과 에이전트 토큰을 읽을 수 있다 (`apps/api/src/routes/user.ts:131-154`, `231-267`).
 - **OAuth state:** 암호문으로 검증한다 (`apps/api/src/routes/oauth.ts:74-84`). state를 시작한 브라우저와 묶는 비교나 만료 시각: `apps/api/src/routes/oauth.ts`와 `apps/api/src/routes/auth.ts:74-83`에서 찾지 못했다.
-- **경로 정의:** `apps/api/src/route.ts:30-45`, `apps/api/src/index.ts:23-57`, `apps/api/src/routes/`.
+- **경로 정의:** `apps/api/src/route.ts:30-45`, `apps/api/src/index.ts:30-66`, `apps/api/src/routes/`.
 
 노출을 바꾸는 기본값과 동작:
 
@@ -121,10 +121,10 @@
 - 에이전트 경로의 요청 제한은 토큰 인증 뒤에 적용된다 (`apps/api/src/routes/token.ts:111`, `159-163`). `/api/user/*`와 `GET /api/consent/oidc/agent`의 요청 제한: `apps/api/src/routes/user.ts`와 `apps/api/src/routes/consent.ts:451-475`에서 찾지 못했다.
 - `OIDC_ISSUER`는 설정 파일에 있고, 서명 키까지 있어야 OIDC 기능이 켜진다 (`apps/api/wrangler.jsonc:38`, `apps/api/src/oidc/issuer.ts:85-103`). 배포본에 서명 키가 있는지는 이 출처로 알 수 없다.
 - OIDC 대상은 허용 목록 방식이다. 일치하는 규칙이 없는 audience는 거절한다 (`apps/api/src/oidc/audience.ts:44-55`).
-- Workers 관측 기능이 켜져 있다 (`apps/api/wrangler.jsonc:31-33`). 동의 철회 때 저장소 이름과 권한을 로그에 남긴다 (`apps/api/src/routes/consent.ts:375-379`). `logger()`는 모든 요청의 경로를 쿼리 문자열까지 남기므로, `/callback`의 `code`와 `state`도 들어간다 (`apps/api/src/index.ts:23`).
+- Workers 관측 기능이 켜져 있다 (`apps/api/wrangler.jsonc:31-33`). 동의 철회 때 저장소 이름과 권한을 로그에 남긴다 (`apps/api/src/routes/consent.ts:375-379`). `logger()`는 모든 요청의 경로를 쿼리 문자열까지 남기므로, `/callback`의 `code`와 `state`도 들어간다 (`apps/api/src/index.ts:30`).
 - `POST /api/consent`의 500 응답은 "GitHub "로 시작하는 오류만 그대로 돌려주고, 나머지는 일반 문구로 바꾼다 (`apps/api/src/routes/consent.ts:294-310`). 그대로 돌려주는 GitHub 클라이언트 오류에는 GitHub 응답 본문이 최대 500자 들어간다 (`apps/api/src/github.ts:63-74`). 이 요청은 승인자 본인의 토큰으로 보낸 것이다.
 - OAuth 실패 메시지는 세션과 같은 키로 암호화해 브라우저에 돌려준다 (`apps/api/src/routes/oauth.ts:124-129`).
-- `/docs`(`apps/api/src/docs.ts`)를 뺀 나머지의 CSP, `X-Frame-Options`, `frame-ancestors` 설정: `apps/api/src/index.ts`, `apps/api/src/route.ts`, `apps/api/src/middleware.ts`, `apps/api/wrangler.jsonc`, `apps/web/public/_headers`에서 찾지 못했다.
+- CSP, `X-Frame-Options`, `frame-ancestors` 설정: `apps/api/src/index.ts`, `apps/api/src/route.ts`, `apps/api/src/middleware.ts`, `apps/api/wrangler.jsonc`, `apps/web/public/_headers`에서 찾지 못했다.
 - 저장소 존재 확인용 설치 토큰은 `administration: write`로, 저장소를 지정하지 않고 요청한다 (`apps/api/src/github/app.ts:209-213`). 에이전트에게 주는 토큰은 저장소 하나로 제한해 요청한다 (`apps/api/src/github/app.ts:197-202`).
 - 저장소 동의는 90일 뒤 만료된다 (`apps/api/src/token/consent-service.ts:15`). OIDC 동의 테이블에는 만료 열이 없다 (`apps/api/migrations/0001_init.sql:40-48`).
 - 저장소 동의를 철회하면 그 동의와 함께, 그 에이전트가 해당 저장소에 대해 가진 캐시 토큰을 모두 지운다 (`apps/api/src/token/consent-service.ts:272-301`). 에이전트가 이미 받아 간 토큰은 GitHub이 정한 만료 시각까지 유효하다. 이미 발급한 설치 토큰을 GitHub에서 폐기하는 호출: `apps/api/src/routes/consent.ts`, `apps/api/src/token/consent-service.ts`, `apps/api/src/github/app.ts`에서 찾지 못했다.

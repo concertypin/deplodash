@@ -1,9 +1,9 @@
 import { router } from "@/route";
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { openAPIRouteHandler } from "hono-openapi";
 import { purgeExpired } from "@/db";
-import { OPENAPI_PATH, docsPage, docsProtection } from "@/docs";
 import { documentation } from "@/openapi";
 import type { Env, HonoEnv } from "@/types";
 import type { AppType } from "@/route";
@@ -11,8 +11,15 @@ import type { AppType } from "@/route";
 export type { AppType };
 /**
  * @fileoverview
- * Main entry point — mounts logger, all routes, and OpenAPI/Scalar docs.
+ * Main entry point — mounts logger, all routes, and the OpenAPI document.
  */
+
+const OPENAPI_PATH = "/openapi.json";
+/**
+ * `docs/index.html`, on GitHub Pages. It runs a third-party script, which on
+ * this origin could use the visitor's session.
+ */
+const DOCS_URL = "https://concertypin.github.io/deplodash/";
 
 const apiPathPattern = /^\/api(?:\/|$)/i;
 // Unknown well-known URIs (e.g. a relying party probing
@@ -28,6 +35,8 @@ const app = new Hono<HonoEnv>().use("*", logger());
 
 app.get(
     OPENAPI_PATH,
+    // The API reference reads it from another origin.
+    cors(),
     openAPIRouteHandler(app, {
         documentation,
         // Otherwise /.well-known/jwks.json counts as a static file.
@@ -35,7 +44,7 @@ app.get(
         exclude: [OPENAPI_PATH, "/docs"],
     })
 );
-app.get("/docs", docsProtection, docsPage);
+app.get("/docs", (c) => c.redirect(DOCS_URL));
 
 app.route("/", router);
 

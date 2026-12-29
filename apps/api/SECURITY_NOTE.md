@@ -94,32 +94,28 @@ approver's own request.
 
 ---
 
-## API Reference Page (src/docs.ts)
+## API Reference Page (docs/index.html)
 
 **Status**: Current design.
 
-`/docs` runs Scalar's script from jsDelivr on the dashboard's origin, where a
-script could read the user's GitHub and agent tokens with their session.
+The API reference runs Scalar's script from jsDelivr. On the dashboard's
+origin a script can read the user's GitHub and agent tokens with their
+session, so the page is on GitHub Pages and `/docs` only redirects there. From
+another site, `SameSite=Strict` keeps the session cookie out of its requests
+and CORS keeps it from reading the API. Only `/openapi.json`, which is public,
+allows other origins.
 
-- The script is pinned by version and SHA-384 (SRI), so the browser refuses a
-  file the CDN changed.
-- The page's CSP runs no other script and only allows requests for
-  `/openapi.json`: not the dashboard's API, and no third party.
-- The options that send data to Scalar or others (AI agent, proxy for test
-  requests, telemetry, sharing) are off. Test requests would also carry the
-  visitor's session.
-- The page is served ahead of the session middleware.
+- Do not serve the page, or any other third-party script, from the Worker.
+- Do not enable CORS on routes that use the session.
+- The script is pinned by version and SHA-384 (SRI). The options that send
+  data to Scalar or others (AI agent, test requests through their proxy,
+  telemetry) are off.
+- Everything in `docs/` is published.
 
-This does not hold if the pinned file itself is malicious: it could still open
-a same-origin page in a new window. The published 1.89.0 bundle was therefore
-read in full (December 2026) and nothing malicious was found. Review a new
-version before changing the URL and the hash:
+To update Scalar, change the version and the hash together:
 
 ```sh
 npm pack @scalar/api-reference@<version>
 tar -xzOf scalar-api-reference-<version>.tgz package/dist/browser/standalone.js |
     openssl dgst -sha384 -binary | base64
 ```
-
-A CSP `sandbox` without `allow-same-origin` would isolate the page fully, but
-Scalar crashes there because `localStorage` is unavailable.

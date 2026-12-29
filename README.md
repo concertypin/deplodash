@@ -16,7 +16,7 @@ Built with Hono on Cloudflare Workers.
 - **Rate limiting** — Per-agent rate limiting via Cloudflare's native ratelimit binding (10 req/10s)
 - **Consent ownership** — Users see and manage only their own consents; cross-user revocation blocked
 - **Error safety** — GitHub API error details are sanitized before returning to callers
-- **OpenAPI docs** — Auto-generated API documentation at `/docs`
+- **OpenAPI docs** — Generated from the routes at `/openapi.json`; `/docs` opens the reference on GitHub Pages (`docs/index.html`)
 
 ## Quick Start
 

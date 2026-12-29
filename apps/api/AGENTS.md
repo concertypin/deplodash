@@ -18,7 +18,7 @@ repository, deplodash creates it automatically.
     - **`routes/`** — Route handlers (token, oidc, consent, auth, oauth, user, well-known)
     - **`oidc/`** — OIDC issuer: signing key/JWKS, audience validation, identity tokens, OIDC consent
     - **`middleware/`** — Session cookie auth, Bearer token auth for agents
-    - **`openapi.ts`** — Shared responses, tags and security schemes for `/openapi.json`; `docs.ts` serves `/docs`
+    - **`openapi.ts`** — Shared responses, tags and security schemes for `/openapi.json`; `/docs` redirects to `docs/index.html` on GitHub Pages
     - Core modules: `crypto.ts`, `github-app.ts`, `github.ts`, `token/service.ts`, `helpers.ts`, `types.ts`, `errors.ts`
 - **`apps/web/src/`** — Frontend application (Svelte 5 SPA with Hono RPC)
     - **`lib/api.ts`** — Hono RPC client with full type inference from backend
